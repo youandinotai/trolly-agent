@@ -14,9 +14,10 @@ fonts, or brand tokens are reused.
 
 | Surface | What you get |
 |---|---|
+| **Hub** | One window for the embedded GitHub, Claude, Freebuff, and OpenBot panes. It opens on Studio and loads a pane only when chosen; 3D creation hands off to Studio. |
 | **Stage** | Select a provider, model, and loaded agent profile. Every request waits in the Director preview; Stop makes no call. |
 | **Workspace** | Save tasks and notes locally, update their status, and resume them into Stage without auto-running. |
-| **Tools (MCP)** | Configure stdio filesystem, agent, browser, or Playwright servers. Connecting and calling tools requires the 21+ check and an explicit action. |
+| **Tools (MCP)** | Configure stdio servers (filesystem, agent, browser, Playwright) or a Streamable HTTP URL. Connecting and calling tools requires the 21+ check and an explicit action. |
 | **Providers** | Use local Ollama, OmniRoute-compatible endpoints, OpenCode through OmniRoute, or a Hermes proxy. Pull and delete local Ollama models. |
 | **Artistry** | Generate video or images on local ComfyUI. Clean checks common sexual wording but does not classify every generated image/video. |
 | **Worlds** | Ten preset worlds, each with a lorebook: three stills and one clip of the same woman, plus 2D/3D stage scenery. |
@@ -41,7 +42,7 @@ npm start
 |---|---|
 | `npm run dev` | Vite dev server on :48701 (set `TROLLY_DEV_URL` to point Electron at it) |
 | `npm run build` | Compile Electron (tsc) + renderer (vite) + assets |
-| `npm test` | Unit tests (MCP client, ComfyUI graph, brand-leak scanner) |
+| `npm test` | Unit tests (MCP transports and agent loop, lorebooks, ComfyUI graph, gates, brand-leak scanner) |
 | `npm run typecheck` | `tsc` for main/preload, `vue-tsc` for the renderer |
 | `npm run verify:leak` | Brand-leak scanner over the shipped product surface |
 | `node scripts/probe-generate.mjs "prompt" out.png` | Real image generation against the running ComfyUI |
@@ -87,10 +88,19 @@ view provides templates for filesystem, custom agent tools, browser, and
 Playwright servers. The filesystem template requires an explicit allowed folder.
 New servers stay disconnected until the user chooses **Connect**; an existing
 server explicitly marked `enabled` in local configuration may reconnect at
-startup. MCP transport is currently stdio only. Configuration is saved in
+startup. MCP transport is stdio or Streamable HTTP (JSON or SSE replies,
+`Mcp-Session-Id` reuse). The HTTP form saves a URL only; there is no OAuth flow,
+so a server that requires OAuth answers 401. Configuration is saved in
 `data/mcp-servers.json`. Connecting or calling a tool requires the 21+ check.
 The filesystem template passes the chosen folder to its server but does not
 sandbox the server process or its OS account.
+
+Stage's **MCP tools** toggle lets the selected model call connected tools. The
+main process asks for one JSON `{"tool","arguments"}` call per turn, corrects an
+unknown tool name, caps the run at 6 steps by default, and clamps each result to
+4,000 characters. Results are screened by the active text policy after the call;
+a server side effect still happens before that screen. Stage lists every step in
+the transcript.
 There is no separate plugin runtime; integrations are configured MCP servers.
 
 Agent profiles load from `data/agent-profiles.json` and are selectable in Stage.
@@ -107,6 +117,7 @@ after the user approves the Director plan with **Run**.
 | Tab | What it holds |
 |---|---|
 | **Consciousness** | The persona prepended to every conversation. Edit it and the next message uses it. |
+| **Lorebooks** | Read-only built-in cast books plus your copies, each with a 2D portrait and an optional Studio 3D model. |
 | **Memories** | Long-term facts that persist between sessions, with tags. |
 | **Recipes** | Reusable prompts you can drop into the chat. |
 | **Preferences** | Adult mode and other sensitive operations require a 21+ age check. |
@@ -187,7 +198,10 @@ Both run locally, with no cloud service:
 ```
 electron/
   main/index.ts            window, tray, IPC, provider/profile/workspace startup
-  main/mcp-supervisor.ts   owns explicitly configured stdio MCP servers
+  main/mcp-supervisor.ts   owns explicitly configured stdio and HTTP MCP servers
+  main/mcp-agent.ts        model <-> MCP tool loop (JSON call protocol)
+  main/orchestrator.ts     worker, judge, and gate runs over provider lanes
+  main/workflow-graph.ts   session traces and summaries in the data directory
   main/provider.ts         Ollama and OpenAI-compatible provider adapter
   main/ollama.ts           Ollama models, chat, pull, and delete
   main/agent-registry.ts   local agent profile registry
@@ -197,9 +211,10 @@ electron/
   main/mind.ts             persona, memories, recipes, preferences
   preload/index.cjs        the only renderer surface (contextBridge)
 src/
-  lib/mcp-client.ts        JSON-RPC 2.0 over newline-delimited JSON
+  lib/mcp-client.ts        stdio and Streamable HTTP MCP clients
+  lib/hub-policy.ts        Hub pane manifest and guest-URL allowlist
   lib/comfyui.ts           workflow graph builders + history parsing
-  views/                   Stage, Workspace, MCP, Providers, Artistry, Mind
+  views/                   Hub, Stage, Workspace, MCP, Providers, Artistry, Studio, Mind
 scripts/
   verify-no-leak.mjs       Remake "100% Yours" leak scanner
   make-icons.py            icon generator (no dependencies)
@@ -242,9 +257,12 @@ product surface (`src/`, `electron/`, `assets/`). `npm run verify:leak` fails th
 build if they do. Provenance documents and the test-suite are not product surface and
 are excluded by design.
 
-**2. No surprise endpoints.** Trolly uses local services by default. External
-network requests occur only when a user-configured provider or MCP server makes
-them; provider credentials are not stored in Trolly. OpenAI-compatible providers must expose `/models` and `/chat/completions`.
+**2. No surprise endpoints.** Trolly uses local services by default. Outside the
+Hub, external network requests occur only when a user-configured provider or MCP
+server makes them. The Hub starts on the Studio tab and loads a remote pane
+(Claude, GitHub, Freebuff, or OpenBot) only when you choose it. Provider
+credentials are not stored in Trolly. OpenAI-compatible providers must expose
+`/models` and `/chat/completions`.
 Chat image attachments are currently blocked pending local safety classification.
 
 ---
