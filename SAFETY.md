@@ -29,9 +29,21 @@ Every generated image, video frame, text, tool result and MCP output is judged *
 - Missing, failed, timed-out, empty, unparsable or low-confidence verdict means **not shown**.
 - Verdicts are structured — pass, reason category, model, version, hash, timestamp — and never re-type blocked content into a log.
 
+## Where the build is today
+
+Not all of this is finished. The rule above is the floor; the README says what is actually enforced today.
+
+- The local 21+ check is built and fail-closed.
+- Chat image attachments are blocked until they can be classified.
+- Clean mode filters common sexual wording in text. It does not classify every generated image or video, and the README says so.
+- The vision-judge path is fail-closed where it is wired. Where it is not wired, the app must mark an item unverified rather than call it safe.
+- The public age-assurance layer and the state matrix are ship-time requirements. There is no public service yet.
+
+If a line in this document is ahead of the code, that is a build item, not a marketing claim. The gap gets written down, not hidden.
+
 ## Nothing is deleted
 
-There is no deletion path in the product. Under storage pressure the build compresses, moves to a cold archive, keeps the hash and the verdict, and updates the index. The ledger is append-only and hash-chained. Deletion exists only as an explicit, human-signed retention export.
+There is no deletion path for generated content or its record. Under storage pressure the build compresses, moves to a cold archive, keeps the hash and the verdict, and updates the index. The ledger is append-only and hash-chained. Deletion exists only as an explicit, human-signed retention export. Separately, the user can delete a local model they installed — that is a download, not evidence.
 
 ## If something illegal is produced anyway
 
