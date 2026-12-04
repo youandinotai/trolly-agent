@@ -32,6 +32,6 @@ A melted hand, a broken face on a stated adult, bad anatomy, no age or consent s
 
 ## Where the code is
 
-- `src/lib/safety-quarantine.ts` — locked evidence folder, record fields, text-only alert, account block.
+- `src/lib/safety-quarantine.ts` — locked evidence folder, record fields, text-only alert.
 - `electron/main/safety-alert.ts` — the alert transport.
 - `tests/safety-quarantine.test.mjs` — proves the locked path, the record and the text-only alert.

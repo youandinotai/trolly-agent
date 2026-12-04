@@ -24,7 +24,7 @@ I am an electrician, not a developer. I build this the way I was taught to work 
 
 ## Nothing is shown unjudged
 
-Every item the app presents as vetted has a verdict **before** it is displayed, saved to a shareable place, or streamed. The limits are listed here and in the README: Clean text filtering is not an image classifier, and the judge is wired on the paths that call it, not on every path yet.
+Every adult item the app presents as vetted has a verdict **before** it is displayed, saved to a shareable place, or streamed. The vision judge is wired on the After Dark path. Standard generation — Worlds starters and Clean media — does not call it yet, and the README says so.
 
 - The judge must actually read pixels. A text-only or filename-only check is not a judge.
 - The generator never grades its own output.
@@ -38,9 +38,9 @@ Not all of this is finished. The rule above is the floor; the README says what i
 - The local 21+ check is built and fail-closed.
 - Chat image attachments are blocked until they can be classified.
 - Clean mode filters common sexual wording in text. It does not classify every generated image or video, and the README says so.
-- The vision-judge path is fail-closed where it is wired. Where it is not wired, the app must mark an item unverified rather than call it safe.
+- The vision-judge path is fail-closed on the adult path. Standard generation does not call it yet; that gap closes before release.
 - The public age-assurance layer and the state matrix are ship-time requirements. There is no public service yet.
-- **Cloud media gap.** The media pipeline has a gateway backend, and the adult starter route can select it today. That is a gap against the local-first rule. It closes in code before release, and this page says so until it does.
+- **Gateway fallback.** The media gateway is used for standard media only: Worlds starters reject adult prompts, and After Dark has no cloud client. But when no local video checkpoint is installed, the standard clip is generated on the gateway automatically, and the plan says so. That should be an explicit choice, not a fallback.
 - **Reference-image gap.** The After Dark path requires a user-supplied reference image and cannot yet verify that it is not a real person. You affirm that it is an adult you have the right to use; the app does not check it yet.
 
 If a line in this document is ahead of the code, that is a build item, not a marketing claim. The gap gets written down, not hidden.
