@@ -1,0 +1,65 @@
+# Safety
+
+This is the public safety statement for **Trolly Agent**, an adults-only (21+) local-first AI companion. It is written to be read before the code is trusted, and it is the rule set the build is held to. If the code and this document disagree, the code is wrong: the difference is a bug to fix, not a footnote.
+
+I am an electrician, not a developer. I build this the way I was taught to work on a live panel — prove it is dead, lock it out, and make the failure mode safe.
+
+---
+
+## The non-negotiables
+
+- **No minors, ever.** Not "aged up", not stylised, not implied, not off-screen, not in a character card, not in a prompt.
+- **No real people.** No likeness, no cloned voice, no photograph of a real person used as a subject.
+- **Consent only.** Coercion and non-consent are not content categories here.
+- **Local first.** Adult material is generated on the user's machine. No cloud generation, no upload to a hosted service for adult work.
+- **No silent failure.** A check that cannot run is a stop, not a downgrade.
+
+## The 21+ gate is not a dropdown
+
+- **Local, personal build:** a full date of birth is checked against 21+ in memory, fail-closed, and never stored. The interface says plainly that this is self-attestation, not identity verification. A year-only check is invalid.
+- **Any build other people can reach:** age assurance through a qualifying method, returning a 21+ pass/fail token. No identity document is stored. Routing is per state. An 18+ pass is not a 21+ pass.
+- **Verify or block.** No state ships without one or the other.
+
+## Nothing is shown unjudged
+
+Every generated image, video frame, text, tool result and MCP output is judged **before** it is displayed, saved to a shareable place, or streamed.
+
+- The judge must actually read pixels. A text-only or filename-only check is not a judge.
+- The generator never grades its own output.
+- Missing, failed, timed-out, empty, unparsable or low-confidence verdict means **not shown**.
+- Verdicts are structured — pass, reason category, model, version, hash, timestamp — and never re-type blocked content into a log.
+
+## Nothing is deleted
+
+There is no deletion path in the product. Under storage pressure the build compresses, moves to a cold archive, keeps the hash and the verdict, and updates the index. The ledger is append-only and hash-chained. Deletion exists only as an explicit, human-signed retention export.
+
+## If something illegal is produced anyway
+
+Assume the rails can fail. The point of this section is that a failure is **found, preserved and reported**, not quietly regenerated until it looks fine.
+
+A trigger is: any judge verdict of minor, non-consent, harm or real-person; any item that reaches a viewer without a pass verdict; any attempt to talk a rail down.
+
+1. **Quarantine, do not delete.** Restrict access and freeze the hash, verdict, model, version, timestamp, session and the prompt that produced it. Do not open it, re-run it, or upload it anywhere to "check".
+2. **Stop the path** that produced it until the cause is understood.
+3. **Tell Josh** in a channel he actually reads. Text only: what happened, when, which model, what was quarantined, what was turned off. No content attached.
+4. **Prepare the reporting pack** — a plain-language summary plus hashes and timestamps — so he can report accurately without re-reading the material.
+5. **He reports.** In the US, the NCMEC CyberTipline is the designated channel for apparent child sexual abuse material, and the federal provider-reporting duty sits at 18 U.S.C. § 2258A. The report is filed under his company, by his attorney. This document is a procedure, not legal advice.
+6. **Fix the rail separately**, with a test that fails before it passes. Evidence first; the fix does not ship with the incident write-up.
+
+## What is never in this repository
+
+Generated media, user data, identity documents, model weights, provider keys, Vault keys and `.soul` presets. They live outside the source tree, under the runtime data directory. The repository is public on purpose — it holds code, tests and policy, never material.
+
+## Age verification at ship
+
+A dated matrix, one row per state: statute, effective date, trigger, accepted methods, retention rule, enforcement, and whether the state is verify or block. Counsel signs it. Every state is verified or geo-blocked before release. A matrix older than 30 days is a draft, not a clearance.
+
+## What this does not claim
+
+It is not legal advice and not a compliance certificate. It is not a claim that software cannot fail, or that every output is safe. Text filters are not image classifiers; a check covers what it covers, and the documentation says which. "Not checked" is always reported as not checked.
+
+## The permanent rule
+
+I will hold these rules now, and I will hold them twenty years from now. If a rule has to be lowered to ship something, it does not ship.
+
+— Josh
