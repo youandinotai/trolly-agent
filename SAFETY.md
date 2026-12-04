@@ -54,7 +54,7 @@ A trigger is: any judge verdict of minor, non-consent, harm or real-person; any 
 1. **Quarantine, do not delete.** Restrict access and freeze the verdict, model, version, timestamp, session and the prompt that produced it. Do not open it, re-run it, or upload it anywhere to "check".
 2. **Stop the path** that produced it until the cause is understood.
 3. **Tell Josh** in a channel he actually reads. Text only: what happened, when, which model, what was quarantined, what was turned off. No content attached.
-4. **Prepare the reporting pack** — a plain-language summary plus hashes and timestamps — so he can report accurately without re-reading the material.
+4. **Prepare the reporting pack** — a plain-language summary plus timestamps and the record fields — so he can report accurately without re-reading the material.
 5. **He reports.** In the US, the NCMEC CyberTipline is the designated channel for apparent child sexual abuse material, and the federal provider-reporting duty sits at 18 U.S.C. § 2258A. The report is filed under his company, by his attorney. This document is a procedure, not legal advice.
 6. **Fix the rail separately**, with a test that fails before it passes. Evidence first; the fix does not ship with the incident write-up.
 
