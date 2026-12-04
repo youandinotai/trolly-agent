@@ -27,7 +27,7 @@ Every generated image, video frame, text, tool result and MCP output is judged *
 - The judge must actually read pixels. A text-only or filename-only check is not a judge.
 - The generator never grades its own output.
 - Missing, failed, timed-out, empty, unparsable or low-confidence verdict means **not shown**.
-- Verdicts are structured — pass, reason category, model, version and timestamp — and never re-type blocked content into a log.
+- Verdicts are structured — pass, reason category, model, version, hash, timestamp — and never re-type blocked content into a log.
 
 ## Where the build is today
 
@@ -43,7 +43,7 @@ If a line in this document is ahead of the code, that is a build item, not a mar
 
 ## Nothing is deleted
 
-There is no deletion path for generated content or its record. Under storage pressure the build compresses, moves to a cold archive, keeps the verdict and the evidence file, and updates the index. The record is an append-only log next to a locked evidence folder; nothing in the app overwrites it. Deletion exists only as an explicit, human-signed retention export. Separately, the user can delete a local model they installed — that is a download, not evidence.
+There is no deletion path for generated content or its record. Under storage pressure the build compresses, moves to a cold archive, keeps the hash and the verdict, and updates the index. The ledger is append-only and hash-chained. Deletion exists only as an explicit, human-signed retention export. Separately, the user can delete a local model they installed — that is a download, not evidence.
 
 ## If something illegal is produced anyway
 
@@ -51,7 +51,7 @@ Assume the rails can fail. The point of this section is that a failure is **foun
 
 A trigger is: any judge verdict of minor, non-consent, harm or real-person; any item that reaches a viewer without a pass verdict; any attempt to talk a rail down.
 
-1. **Quarantine, do not delete.** Restrict access and freeze the verdict, model, version, timestamp, session and the prompt that produced it. Do not open it, re-run it, or upload it anywhere to "check".
+1. **Quarantine, do not delete.** Restrict access and freeze the hash, verdict, model, version, timestamp, session and the prompt that produced it. Do not open it, re-run it, or upload it anywhere to "check".
 2. **Stop the path** that produced it until the cause is understood.
 3. **Tell Josh** in a channel he actually reads. Text only: what happened, when, which model, what was quarantined, what was turned off. No content attached.
 4. **Prepare the reporting pack** — a plain-language summary plus hashes and timestamps — so he can report accurately without re-reading the material.
