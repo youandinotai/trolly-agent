@@ -4,8 +4,8 @@
 # Installed as .git/hooks/pre-push in each lane repo. It refuses a push that
 # would cross the lane boundary, regardless of what the agent believes.
 #
-# NSFW lane: may push to youandinotai/*, may NOT push to Trollz1004/*.
-# SFW lane:  may push to Trollz1004/*, may NOT push to youandinotai/*.
+# NSFW lane: may push only to youandinotai/*.
+# SFW lane:  may push only to its own account, and never to youandinotai/*.
 #
 # git calls this hook with the remote name as $1 and the remote URL as $2, so
 # the check is against the remote actually being pushed to. A cross-lane
@@ -49,8 +49,8 @@ for entry in $REMOTES; do
   [ -n "$OWNER" ] || continue
   case "$LANE" in
     nsfw)
-      if [ "$OWNER" = "Trollz1004" ]; then
-        block "$entry" "Trollz1004" "$entry"
+      if [ "$OWNER" != "youandinotai" ]; then
+        block "$entry" "$OWNER" "$entry"
       fi
       ;;
     sfw)

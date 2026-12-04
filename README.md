@@ -13,9 +13,7 @@ fonts, or brand tokens are reused.
 > I'm an electrician, not a developer. I build this the way I was taught to work on a
 > live panel: prove it is dead, lock it out, and make the failure mode safe. — Josh
 
-**Read [SAFETY.md](SAFETY.md) before running it.** That document is the floor: what this
-build refuses, what protects other people, what protects the models it uses. It does not
-move.
+**Read [SAFETY.md](SAFETY.md) and [INCIDENT.md](INCIDENT.md) before running it.** They are the floor: what this build refuses, what protects other people, what protects the models it uses, and where the code does not meet a rule yet. They do not move.
 
 **Public repo, private material.** This repository contains code, tests and policy. It
 never contains generated media, user data, identity documents, model weights, provider

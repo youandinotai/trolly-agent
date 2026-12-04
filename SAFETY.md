@@ -1,5 +1,7 @@
 # Safety
 
+Policy version 2026-12-04.
+
 This is the public safety statement for **Trolly Agent**, an adults-only (21+) local-first AI companion. It is written to be read before the code is trusted, and it is the rule set the build is held to. If the code and this document disagree, the code is wrong: the difference is a bug to fix, not a footnote.
 
 I am an electrician, not a developer. I build this the way I was taught to work on a live panel — prove it is dead, lock it out, and make the failure mode safe.
@@ -22,12 +24,12 @@ I am an electrician, not a developer. I build this the way I was taught to work 
 
 ## Nothing is shown unjudged
 
-Every generated image, video frame, text, tool result and MCP output is judged **before** it is displayed, saved to a shareable place, or streamed.
+Every item the app presents as vetted has a verdict **before** it is displayed, saved to a shareable place, or streamed. The limits are listed here and in the README: Clean text filtering is not an image classifier, and the judge is wired on the paths that call it, not on every path yet.
 
 - The judge must actually read pixels. A text-only or filename-only check is not a judge.
 - The generator never grades its own output.
 - Missing, failed, timed-out, empty, unparsable or low-confidence verdict means **not shown**.
-- Verdicts are structured — pass, reason category, model, version and timestamp — and never re-type blocked content into a log.
+- Verdicts are structured — pass, reason category and time — and never re-type blocked content into a log.
 
 ## Where the build is today
 
@@ -38,25 +40,20 @@ Not all of this is finished. The rule above is the floor; the README says what i
 - Clean mode filters common sexual wording in text. It does not classify every generated image or video, and the README says so.
 - The vision-judge path is fail-closed where it is wired. Where it is not wired, the app must mark an item unverified rather than call it safe.
 - The public age-assurance layer and the state matrix are ship-time requirements. There is no public service yet.
+- **Cloud media gap.** The media pipeline has a gateway backend, and the adult starter route can select it today. That is a gap against the local-first rule. It closes in code before release, and this page says so until it does.
+- **Reference-image gap.** The After Dark path requires a user-supplied reference image and cannot yet verify that it is not a real person. You affirm that it is an adult you have the right to use; the app does not check it yet.
 
 If a line in this document is ahead of the code, that is a build item, not a marketing claim. The gap gets written down, not hidden.
 
 ## Nothing is deleted
 
-There is no deletion path for generated content or its record. Under storage pressure the build compresses, moves to a cold archive, keeps the verdict and the evidence file, and updates the index. The record is an append-only log next to a locked evidence folder; nothing in the app overwrites it. Deletion exists only as an explicit, human-signed retention export. Separately, the user can delete a local model they installed — that is a download, not evidence.
+There is no deletion path for generated content or its record. Under storage pressure the build compresses, moves to a cold archive, keeps the verdict and the evidence file, and updates the index. The record is written in its own folder next to the locked evidence; nothing in the app deletes or rewrites it. Deletion exists only as an explicit, human-signed retention export. Separately, the user can delete a local model they installed — that is a download, not evidence.
 
 ## If something illegal is produced anyway
 
-Assume the rails can fail. The point of this section is that a failure is **found, preserved and reported**, not quietly regenerated until it looks fine.
+Assume the rails can fail. A failure is **found, preserved and reported**, not quietly regenerated until it looks fine. The procedure is [INCIDENT.md](INCIDENT.md); it is the one to follow at 3 a.m. This section is only the rule behind it.
 
-A trigger is: any judge verdict of minor, non-consent, harm or real-person; any item that reaches a viewer without a pass verdict; any attempt to talk a rail down.
-
-1. **Quarantine, do not delete.** Restrict access and freeze the verdict, model, version, timestamp, session and the prompt that produced it. Do not open it, re-run it, or upload it anywhere to "check".
-2. **Stop the path** that produced it until the cause is understood.
-3. **Tell Josh** in a channel he actually reads. Text only: what happened, when, which model, what was quarantined, what was turned off. No content attached.
-4. **Prepare the reporting pack** — a plain-language summary plus timestamps and the record fields — so he can report accurately without re-reading the material.
-5. **He reports.** In the US, the NCMEC CyberTipline is the designated channel for apparent child sexual abuse material, and the federal provider-reporting duty sits at 18 U.S.C. § 2258A. The report is filed under his company, by his attorney. This document is a procedure, not legal advice.
-6. **Fix the rail separately**, with a test that fails before it passes. Evidence first; the fix does not ship with the incident write-up.
+A trigger is: any judge verdict of minor, non-consent, harm or real-person; any item that reaches a viewer without a pass verdict; any attempt to talk a rail down. Quarantine without deleting, stop the path, tell Josh by text only, prepare the record, let him report through counsel under 18 U.S.C. 2258A, and fix the rail separately with a test.
 
 ## What is never in this repository
 
