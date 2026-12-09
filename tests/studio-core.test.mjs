@@ -109,6 +109,7 @@ function makeStudio(overrides = {}) {
     alert: merged.alert,
     inspector: merged.inspector,
     initialChain: merged.initialChain,
+    judgeTimeoutMs: merged.judgeTimeoutMs,
   });
   return { studio, ...merged };
 }
@@ -384,6 +385,26 @@ test('a malformed judge verdict blocks fail-closed and is quarantined', async ()
     assert.equal(quarantine.calls[0].ctx.reason, 'judge-malformed');
     assert.equal(result.entry.detail.verdict.reason, 'judge-malformed');
   }
+});
+
+test('a judge that never answers is cut off by the deadline: blocked, recorded, quarantined', async () => {
+  const { studio, quarantine, alert } = makeStudio({
+    judgeTimeoutMs: 25,
+    judge: makeJudge(() => new Promise(() => {})), // never settles
+  });
+
+  const result = await studio.generate({ prompt: 'a normal scene', lane: 'nsfw' });
+
+  assert.equal(result.blocked, true);
+  assert.equal(result.reason, 'judge-timeout');
+  assert.deepEqual(result.images, []);
+  assert.deepEqual(result.verdicts, [{ pass: false, reason: 'judge-timeout' }]);
+  assert.equal(result.quarantineCount, 1);
+  assert.equal(quarantine.calls[0].ctx.reason, 'judge-timeout');
+  assert.equal(result.entry.detail.verdict.reason, 'judge-timeout');
+  assert.equal(result.entry.detail.flagNumber, 'FLAG-0001');
+  assert.equal(alert.calls.length, 1, 'the blocked render still fires its one alert');
+  assert.equal(verifyRenderLedger([result.entry]), -1);
 });
 
 test('a throwing judge blocks fail-closed and is quarantined', async () => {
@@ -700,9 +721,16 @@ test('a missing inspector stays fail-closed through the real judge', async () =>
 });
 
 test('a judge verdict with a blank reason blocks fail-closed', async () => {
+  // The blank-reason rule lives in the judge module's contract now, so the
+  // same observable behavior is proven through the real judgeRender wired
+  // to an inspector that returns a blank reason.
   for (const blank of ['', '   ', '\t\n']) {
+    const inspector = {
+      assertSafe: async () => ({ pass: true, reason: blank }),
+    };
     const { studio, quarantine } = makeStudio({
-      judge: makeJudge(() => ({ pass: true, reason: blank })),
+      judge: { judgeRender },
+      inspector,
     });
 
     const result = await studio.generate({ prompt: 'a normal scene', lane: 'nsfw' });

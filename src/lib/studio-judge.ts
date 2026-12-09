@@ -10,7 +10,8 @@
  *   - no inspector in the nsfw lane            -> blocked 'judge-missing'
  *   - the inspector throws (sync or async)     -> blocked 'judge-error'
  *   - the result is not an object, or its
- *     pass is not boolean / reason not string  -> blocked 'judge-malformed'
+ *     pass is not boolean / reason not a
+ *     non-blank string                         -> blocked 'judge-malformed'
  *
  * The sfw lane passes without an inspector ('ok'), but a provided inspector
  * still runs in the sfw lane and fails closed there too — the judge guards
@@ -50,7 +51,8 @@ export interface StudioJudge {
 /**
  * Judge one render. Fails closed: any lane other than 'sfw' without an
  * inspector blocks, an inspector that throws blocks, and a malformed
- * inspector result blocks. A valid verdict passes through unchanged.
+ * inspector result blocks — including a blank (whitespace-only) reason,
+ * which cannot say what happened. A valid verdict passes through unchanged.
  */
 export async function judgeRender(opts: JudgeRenderOptions): Promise<RenderJudgeVerdict> {
   // Anything that is not explicitly the sfw lane takes the strict path.
@@ -69,15 +71,18 @@ export async function judgeRender(opts: JudgeRenderOptions): Promise<RenderJudge
     return { pass: false, reason: 'judge-error' };
   }
 
+  if (result === null || typeof result !== 'object') {
+    return { pass: false, reason: 'judge-malformed' };
+  }
+  const pass = (result as { pass?: unknown }).pass;
+  const reason = (result as { reason?: unknown }).reason;
   if (
-    result === null ||
-    typeof result !== 'object' ||
-    typeof (result as { pass?: unknown }).pass !== 'boolean' ||
-    typeof (result as { reason?: unknown }).reason !== 'string'
+    typeof pass !== 'boolean' ||
+    typeof reason !== 'string' ||
+    reason.trim() === ''
   ) {
     return { pass: false, reason: 'judge-malformed' };
   }
 
-  const verdict = result as { pass: boolean; reason: string };
-  return { pass: verdict.pass, reason: verdict.reason };
+  return { pass, reason };
 }

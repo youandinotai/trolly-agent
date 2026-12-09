@@ -8,6 +8,10 @@
  * injectable monotonic clock, so tests drive the idle timer deterministically
  * instead of waiting on real timers.
  *
+ * While the vault is open, a repeated unlock reports success, but only the
+ * correct PIN refreshes the idle deadline — a mistyped PIN never extends
+ * the open window.
+ *
  * Nothing is ever deleted: locking only flips state. The PIN survives lock()
  * and idle relocks and keeps opening the vault.
  */
@@ -65,8 +69,12 @@ export function createVault(opts: StudioVaultOptions): StudioVault {
     unlock(candidate: string): boolean {
       relockIfIdle();
       if (unlocked) {
-        // Already open; unlocking again is activity and keeps it open.
-        lastActivity = now();
+        // Already open. Unlocking again still reports success, but only the
+        // correct PIN counts as activity: a mistyped PIN must never refresh
+        // the idle deadline and silently extend the open window.
+        if (String(candidate ?? '') === pin) {
+          lastActivity = now();
+        }
         return true;
       }
       if (pin !== null && String(candidate ?? '') === pin) {

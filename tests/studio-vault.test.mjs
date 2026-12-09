@@ -105,3 +105,31 @@ test('touch() cannot revive an already-expired vault', () => {
   assert.equal(vault.isUnlocked(), false);
   assert.equal(vault.unlock('4321'), true); // the PIN still works — nothing deleted
 });
+
+// --- unlock-while-open semantics -------------------------------------------
+
+test('unlock while already open with the correct PIN refreshes the idle deadline', () => {
+  const clock = makeClock();
+  const vault = createVault({ idleMs: 120000, now: clock.now });
+  vault.setPin('4321');
+  assert.equal(vault.unlock('4321'), true); // open at t=0
+
+  clock.advance(100000);
+  assert.equal(vault.unlock('4321'), true); // correct PIN while open: activity
+  clock.advance(100000); // only 100 s since the refresh
+  assert.equal(vault.isUnlocked(), true);
+  clock.advance(20000); // exactly idleMs since the refresh
+  assert.equal(vault.isUnlocked(), false);
+});
+
+test('unlock while already open with a wrong PIN does not refresh the idle deadline', () => {
+  const clock = makeClock();
+  const vault = createVault({ idleMs: 120000, now: clock.now });
+  vault.setPin('4321');
+  assert.equal(vault.unlock('4321'), true); // open at t=0
+
+  clock.advance(100000);
+  assert.equal(vault.unlock('1111'), true); // wrong PIN: still "open", but no activity
+  clock.advance(20000); // exactly idleMs since the real unlock — the typo extended nothing
+  assert.equal(vault.isUnlocked(), false);
+});

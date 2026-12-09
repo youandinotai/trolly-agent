@@ -91,9 +91,6 @@ const studio = createStudio({
 
 ## Still open after this task
 
-- **Task 9** (`src/lib/studio-video.ts`): short video pipeline with
-  frame-by-frame fail-closed judging — any failing frame blocks the whole
-  video; one ledger entry per video.
 - The matrix has not yet been run against the real engine; the studio
   wrappers stay installed until it passes on our pipeline, then their
   outputs are copied into the new store (originals kept) and they are

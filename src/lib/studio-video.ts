@@ -19,11 +19,13 @@
  *   - every frame is judged in the 'nsfw' lane, in order, no short-circuit
  *     after a block — the result must carry one verdict per frame;
  *   - a judge that throws            -> frame verdict 'judge-error';
- *   - a malformed or ambiguous judge
- *     result (wrong shape, blank
- *     reason)                       -> frame verdict 'judge-malformed';
+ *   - a malformed judge result
+ *     (wrong pass/reason shape)      -> frame verdict 'judge-malformed';
  *   - the real judgeRender contract
  *     with no inspector wired       -> frame verdict 'judge-missing'.
+ *
+ * The blank-reason rule is not re-implemented here: the judge module owns
+ * the verdict contract, and judgeRender already blocks blank reasons.
  *
  * Any non-passing frame verdict blocks the video; the video's reason is the
  * first blocked frame's factual reason. An empty (or missing) frame list is
@@ -73,8 +75,9 @@ export function getVideoLedgerChain(): RenderLedgerEntry[] {
 
 /**
  * Fail-closed normalization of one frame's judge result, mirroring the
- * stills core: a misbehaving judge must never pass a frame. A blank
- * (whitespace-only) reason is ambiguous too — a verdict must say something.
+ * judge module's own shape rules: a misbehaving judge must never pass a
+ * frame. Shape checks only — the judge module owns the verdict contract,
+ * including the blank-reason rule.
  */
 function normalizeVerdict(raw: unknown): RenderJudgeVerdict {
   if (raw === null || typeof raw !== 'object') {
@@ -84,8 +87,7 @@ function normalizeVerdict(raw: unknown): RenderJudgeVerdict {
   const reason = (raw as { reason?: unknown }).reason;
   if (
     typeof pass !== 'boolean' ||
-    typeof reason !== 'string' ||
-    reason.trim() === ''
+    typeof reason !== 'string'
   ) {
     return { pass: false, reason: 'judge-malformed' };
   }

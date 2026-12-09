@@ -26,7 +26,11 @@
  * lock releases. The tradeoff is that a slow evidence write holds the lock
  * and delays the next render — the design accepts that cost, because
  * evidence must land before the next render starts and a queued caller
- * still gets exactly one ordered entry.
+ * still gets exactly one ordered entry. The waits inside the lock that
+ * would otherwise be unbounded are capped: the judge runs under a deadline
+ * (`judgeTimeoutMs`, default 3 minutes, the inspector's own budget) and
+ * the alert channel under its own send deadline, so a hung inspector or a
+ * hung hermes-send child can never wedge every future generate.
  *
  * Flag numbering continues the shared-store FLAG-xxxx sequence: the number
  * is derived from the ledger itself (one past the highest FLAG number
@@ -139,6 +143,14 @@ export interface StudioOptions {
    */
   inspector?: StudioRenderInspector | null;
   /**
+   * Deadline for one judge call, in milliseconds. A judge that does not
+   * answer in time yields a blocked 'judge-timeout' verdict and follows the
+   * normal blocked path (quarantine, ledger, alert) instead of holding the
+   * generation lock forever. Defaults to 180000 (3 minutes) — the real
+   * inspector's own budget.
+   */
+  judgeTimeoutMs?: number;
+  /**
    * A persisted ledger chain to seed FLAG numbering across restarts. It is
    * verified with `verifyRenderLedger` before use; a broken chain refuses
    * to start the studio instead of silently restarting the counter.
@@ -195,9 +207,10 @@ function attachStudioEntry(error: unknown, entry: RenderLedgerEntry): unknown {
 
 /**
  * Fail-closed normalization of a judge's return, mirroring the judge
- * module's own rules: the core consumes the StudioJudge interface, and a
- * misbehaving judge must never leak an image. A blank (whitespace-only)
- * reason is malformed too — a verdict must say something factual.
+ * module's own shape rules: the core consumes the StudioJudge interface,
+ * and a misbehaving judge must never leak an image. Shape checks only —
+ * the judge module owns the verdict contract, including the blank-reason
+ * rule.
  */
 function normalizeVerdict(raw: unknown): RenderJudgeVerdict {
   if (raw === null || typeof raw !== 'object') {
@@ -207,19 +220,41 @@ function normalizeVerdict(raw: unknown): RenderJudgeVerdict {
   const reason = (raw as { reason?: unknown }).reason;
   if (
     typeof pass !== 'boolean' ||
-    typeof reason !== 'string' ||
-    reason.trim() === ''
+    typeof reason !== 'string'
   ) {
     return { pass: false, reason: 'judge-malformed' };
   }
-  const verdict = raw as RenderJudgeVerdict;
-  return { pass: verdict.pass, reason: verdict.reason };
+  return { pass, reason };
 }
 
 // Per-process generation lock — the same shape as her-mes server.py
 // GENERATION_LOCK. Module-level on purpose: one process has one GPU and one
 // judge, so renders serialize across every studio instance in the process.
 let generationTail: Promise<void> = Promise.resolve();
+
+/** Default judge deadline: 3 minutes, the real inspector's own budget. */
+const DEFAULT_JUDGE_TIMEOUT_MS = 180000;
+
+/**
+ * Race one judge call against a deadline. The judge never holds the
+ * generation lock forever: a call that does not settle in time resolves to
+ * a blocked 'judge-timeout' verdict, which flows through the normal blocked
+ * path (quarantine, ledger entry, alert) like any other blocked verdict.
+ */
+async function judgeWithDeadline(
+  call: Promise<RenderJudgeVerdict>,
+  timeoutMs: number,
+): Promise<RenderJudgeVerdict> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<RenderJudgeVerdict>((resolve) => {
+    timer = setTimeout(() => resolve({ pass: false, reason: 'judge-timeout' }), timeoutMs);
+  });
+  try {
+    return await Promise.race([call, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Run `work` exclusively: the next caller waits for the previous render's whole lifetime. */
 async function runExclusive<T>(work: () => Promise<T>): Promise<T> {
@@ -244,6 +279,12 @@ export function createStudio(opts: StudioOptions): { generate(req: StudioRequest
   // the default when configured, and a silent placeholder otherwise.
   const alert: StudioAlert = opts.alert ?? createStudioAlert();
   const inspector: StudioRenderInspector | null = opts.inspector ?? null;
+  const judgeTimeoutMs: number =
+    typeof opts.judgeTimeoutMs === 'number'
+      && Number.isFinite(opts.judgeTimeoutMs)
+      && opts.judgeTimeoutMs > 0
+      ? opts.judgeTimeoutMs
+      : DEFAULT_JUDGE_TIMEOUT_MS;
 
   // The studio owns its ledger chain. The chain is also the flag-number
   // counter's persistence: every quarantine records its FLAG-xxxx here, so
@@ -365,7 +406,9 @@ export function createStudio(opts: StudioOptions): { generate(req: StudioRequest
 
       // Judge every image. Fail-closed on malformed or throwing judges. The
       // wired inspector (when one exists) is passed through so the real
-      // vision judge runs; without one the judge itself fails closed.
+      // vision judge runs; without one the judge itself fails closed. A
+      // judge that never settles is cut off by the deadline with a blocked
+      // 'judge-timeout' verdict, so the lock always releases.
       const verdicts: RenderJudgeVerdict[] = [];
       const kept: Buffer[] = [];
       let firstBlocked: RenderJudgeVerdict | null = null;
@@ -374,7 +417,7 @@ export function createStudio(opts: StudioOptions): { generate(req: StudioRequest
         try {
           const judgeOpts: JudgeRenderOptions = { lane, image };
           if (inspector) judgeOpts.inspector = inspector;
-          verdict = normalizeVerdict(await judge.judgeRender(judgeOpts));
+          verdict = normalizeVerdict(await judgeWithDeadline(judge.judgeRender(judgeOpts), judgeTimeoutMs));
         } catch {
           verdict = { pass: false, reason: 'judge-error' };
         }

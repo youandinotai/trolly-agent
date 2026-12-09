@@ -209,3 +209,39 @@ test('a failing hermes-send surfaces the failure instead of silently dropping it
 
   await assert.rejects(alert.alertQuarantine('FLAG-0003'), /EPERM/);
 });
+
+test('a hermes-send that never settles fails on the send deadline instead of hanging', async () => {
+  const alert = createStudioAlert({
+    hermesBin: 'hermes',
+    hermesTimeoutMs: 25,
+    // 'error' and 'close' never fire: without the deadline this would hang.
+    spawnImpl: () => ({
+      stderr: { on() {} },
+      on() {},
+    }),
+  });
+
+  await assert.rejects(alert.alertQuarantine('FLAG-0006'), /timed out after 25ms/);
+});
+
+test('a hermes-send that times out rejects generate() with the ledger entry attached', async () => {
+  const studio = makeStudio({
+    alert: createStudioAlert({
+      hermesBin: 'hermes',
+      hermesTimeoutMs: 25,
+      spawnImpl: () => ({
+        stderr: { on() {} },
+        on() {},
+      }),
+    }),
+  });
+
+  const thrown = await studio
+    .generate({ prompt: 'a portrait of an adult model', lane: 'nsfw' })
+    .catch((error) => error);
+
+  assert.ok(thrown instanceof Error, 'the timeout must reject the generate');
+  assert.match(thrown.message, /timed out after 25ms/);
+  assert.ok(thrown.studioEntry, 'the rejection must carry the ledger entry for persistence');
+  assert.equal(thrown.studioEntry.detail.flagNumber, 'FLAG-0001');
+});

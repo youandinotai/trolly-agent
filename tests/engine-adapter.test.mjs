@@ -132,3 +132,29 @@ test('txt2img rejects when ComfyUI /prompt fails', async () => {
     globalThis.fetch = previousFetch;
   }
 });
+
+test('a redirecting ComfyUI is refused, never followed', async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    return new Response('redirected', {
+      status: 302,
+      headers: { Location: 'http://evil.example.com/steal' },
+    });
+  };
+  try {
+    const adapter = createComfyAdapter('http://127.0.0.1:8188', { pollMs: 0 });
+    // Every request asks for redirect:'error', so the 3xx is a network
+    // error instead of a followed hop to the attacker's target.
+    await assert.rejects(() => adapter.txt2img({ positive: 'a cabin' }));
+    assert.equal(calls.length, 1, 'the redirect must be refused, not followed');
+    assert.equal(calls[0].init.redirect, 'error');
+    assert.ok(
+      !calls.some((c) => c.url.includes('evil.example.com')),
+      'the redirect target is never fetched',
+    );
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});

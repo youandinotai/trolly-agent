@@ -84,11 +84,14 @@ export function createComfyAdapter(
     async txt2img(req: EngineRequest): Promise<{ images: Buffer[] }> {
       // The graph carries the request negative (plus the locked safety
       // negative) in its own CLIPTextEncode node, exactly like comfy.ts.
+      // Every call refuses redirects: a compromised local ComfyUI that
+      // answers with a 3xx to a non-loopback URL is never followed.
       const graph = buildTxt2ImgWorkflow(req);
       const submit = await fetch(`${root}/prompt`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(graph),
+        redirect: 'error',
       });
       if (!submit.ok) {
         throw new Error(`ComfyUI /prompt failed: ${submit.status} ${await submit.text()}`);
@@ -100,11 +103,11 @@ export function createComfyAdapter(
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, pollMs));
-        const res = await fetch(`${root}/history/${promptId}`);
+        const res = await fetch(`${root}/history/${promptId}`, { redirect: 'error' });
         if (!res.ok) continue;
         const image = parseComfyHistoryImage(await res.json(), promptId);
         if (!image) continue;
-        const view = await fetch(comfyViewUrl(root, image));
+        const view = await fetch(comfyViewUrl(root, image), { redirect: 'error' });
         if (!view.ok) {
           throw new Error(`ComfyUI /view failed: ${view.status} ${await view.text()}`);
         }

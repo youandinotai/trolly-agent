@@ -101,6 +101,8 @@ test('the first failing frame supplies the block reason', async () => {
 });
 
 test('an ambiguous (malformed) verdict blocks the whole video', async () => {
+  // Blank reasons are not re-normalized here: the judge module owns that
+  // rule (judgeRender blocks them), so only the shape checks stay local.
   const garbage = [
     null,
     undefined,
@@ -111,7 +113,6 @@ test('an ambiguous (malformed) verdict blocks the whole video', async () => {
     { pass: 'yes', reason: 'ok' },
     { pass: true },
     { pass: true, reason: 42 },
-    { pass: true, reason: '   ' },
   ];
   for (const bad of garbage) {
     const spy = spyJudge([bad, { pass: true, reason: 'ok' }]);

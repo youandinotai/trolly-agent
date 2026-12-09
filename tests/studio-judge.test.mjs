@@ -77,6 +77,24 @@ test('malformed inspector results block in every lane', async () => {
   }
 });
 
+test('a blank-reason inspector result blocks as malformed in every lane', async () => {
+  for (const blank of ['', '   ', '\t\n']) {
+    for (const lane of ['sfw', 'nsfw']) {
+      const inspector = {
+        async assertSafe() {
+          return { pass: true, reason: blank };
+        },
+      };
+      const verdict = await judgeRender({ lane, image: IMAGE, inspector });
+      assert.deepEqual(
+        verdict,
+        { pass: false, reason: 'judge-malformed' },
+        `expected blank reason ${JSON.stringify(blank)} in the ${lane} lane to block`,
+      );
+    }
+  }
+});
+
 test('a resolving inspector verdict passes through untouched', async () => {
   const passInspector = {
     async assertSafe() {
