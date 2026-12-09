@@ -93,3 +93,15 @@ test('touch() while locked cannot open the vault', () => {
   vault.touch();
   assert.equal(vault.isUnlocked(), false);
 });
+
+test('touch() cannot revive an already-expired vault', () => {
+  const clock = makeClock();
+  const vault = createVault({ idleMs: 120000, now: clock.now });
+  vault.setPin('4321');
+  assert.equal(vault.unlock('4321'), true);
+
+  clock.advance(120001); // idle elapsed with no reads and no activity
+  vault.touch(); // a stray input after the deadline must not reopen the window
+  assert.equal(vault.isUnlocked(), false);
+  assert.equal(vault.unlock('4321'), true); // the PIN still works — nothing deleted
+});

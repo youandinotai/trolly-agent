@@ -81,7 +81,9 @@ export function createVault(opts: StudioVaultOptions): StudioVault {
       lastActivity = 0;
     },
     touch(): void {
-      // Activity while locked cannot open the vault.
+      // The idle check runs first: activity after the deadline cannot revive
+      // an expired vault, and activity while locked cannot open it.
+      relockIfIdle();
       if (unlocked) lastActivity = now();
     },
     isUnlocked(): boolean {
