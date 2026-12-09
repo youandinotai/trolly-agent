@@ -9,11 +9,19 @@ import {
   type LockerItem, type LockerSchedule, type LockerSlot, type LockerStore,
 } from '../lib/locker';
 import { LOCKER_CATALOG, catalogItem } from '../lib/locker-catalog';
+import { gatePreview, type PreviewJudge } from '../lib/locker-preview-gate';
 
-const props = withDefaults(defineProps<{ characterName?: string; lane?: 'sfw' | 'nsfw'; storagePath?: string }>(), {
+const props = withDefaults(defineProps<{
+  characterName?: string;
+  lane?: 'sfw' | 'nsfw';
+  storagePath?: string;
+  /** Vision judge for adult-lane previews. Wire the real inspector at mount time. */
+  previewJudge?: PreviewJudge | null;
+}>(), {
   characterName: 'Avatar',
   lane: 'sfw',
   storagePath: '',
+  previewJudge: null,
 });
 
 const store = reactive<LockerStore>(emptyStore(props.characterName));
@@ -22,6 +30,7 @@ const outfitName = ref('');
 const toteName = ref('');
 const activeSchedule = ref<LockerSchedule['name']>(LOCKER_SCHEDULE_NAMES[0]);
 const message = ref('');
+const previewGate = ref<string>('preview judging is wired only in the adult lane');
 
 async function readLocal(path: string): Promise<string | null> {
   try {
@@ -88,9 +97,20 @@ function addFromCatalog(id: string) {
   saveToDisk();
 }
 
+async function runPreviewGate() {
+  if (props.lane !== 'nsfw') {
+    previewGate.value = 'clean lane: no visual judge required';
+    return;
+  }
+  // Placeholder bytes stand in for the real render until the pipeline is wired.
+  const result = await gatePreview({ lane: 'nsfw', image: Buffer.from('locker-preview-placeholder'), judge: props.previewJudge });
+  previewGate.value = result.pass ? `judge cleared the preview (${result.reason})` : `preview blocked (${result.reason})`;
+}
+
 function wear(id: string) {
   Object.assign(store, wearItem(store, 'user', id));
   saveToDisk();
+  void runPreviewGate();
 }
 
 function unwear(slot: LockerSlot) {
@@ -175,7 +195,7 @@ loadFromDisk();
             <div class="locker-figure-feet" :style="{ background: (wornSlots.feet as LockerItem | null)?.primaryColor ?? '#1c1f26' }" />
           </div>
         </div>
-        <p class="locker-stage-note">Preview colors are ours. In the adult lane every preview render passes the judge before it is shown.</p>
+        <p class="locker-stage-note">Preview colors are ours. {{ previewGate }}</p>
       </aside>
 
       <div class="locker-closet">

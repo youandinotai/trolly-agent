@@ -48,6 +48,13 @@ export const LOCKER_CATALOG: LockerCatalogEntry[] = [
   { id: 'locker-sneakers', name: 'Frost sneakers', kind: 'garment', slot: 'feet', primaryColor: LOCKER_PALETTE.frost, secondaryColor: LOCKER_PALETTE.cream, tags: ['sun', 'street'] },
   { id: 'locker-satchel', name: 'Moss satchel', kind: 'carried', slot: 'back', primaryColor: LOCKER_PALETTE.moss, secondaryColor: LOCKER_PALETTE.coal, tags: ['travel', 'day'] },
   { id: 'locker-lantern', name: 'Copper lantern', kind: 'carried', slot: 'hand', primaryColor: LOCKER_PALETTE.copper, secondaryColor: LOCKER_PALETTE.ember, tags: ['night', 'travel'] },
+  { id: 'locker-coat', name: 'Plum long coat', kind: 'garment', slot: 'torso', primaryColor: LOCKER_PALETTE.plum, secondaryColor: LOCKER_PALETTE.coal, tags: ['winter', 'sharp'] },
+  { id: 'locker-beret', name: 'Rose beret', kind: 'garment', slot: 'head', primaryColor: LOCKER_PALETTE.rose, secondaryColor: LOCKER_PALETTE.cream, tags: ['soft', 'day'] },
+  { id: 'locker-shawl', name: 'Frost shawl', kind: 'accessory', slot: 'neck', primaryColor: LOCKER_PALETTE.frost, secondaryColor: LOCKER_PALETTE.sand, tags: ['layer', 'soft'] },
+  { id: 'locker-mitts', name: 'Ember mitts', kind: 'garment', slot: 'arms', primaryColor: LOCKER_PALETTE.ember, secondaryColor: LOCKER_PALETTE.coal, tags: ['winter', 'warm'] },
+  { id: 'locker-skirt', name: 'Jade skirt', kind: 'garment', slot: 'legs', primaryColor: LOCKER_PALETTE.jade, secondaryColor: LOCKER_PALETTE.ink, tags: ['day', 'soft'] },
+  { id: 'locker-sandals', name: 'Sand sandals', kind: 'garment', slot: 'feet', primaryColor: LOCKER_PALETTE.sand, secondaryColor: LOCKER_PALETTE.copper, tags: ['sun', 'light'] },
+  { id: 'locker-pack', name: 'Steel day pack', kind: 'carried', slot: 'back', primaryColor: LOCKER_PALETTE.steel, secondaryColor: LOCKER_PALETTE.ember, tags: ['travel', 'street'] },
 ];
 
 export function catalogItem(entry: LockerCatalogEntry): LockerItem {
