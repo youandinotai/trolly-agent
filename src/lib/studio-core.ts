@@ -7,11 +7,13 @@
  * unlocked, the negative prompt is assembled from the locked mandatory list
  * plus user negatives, the engine adapter renders, every image goes past the
  * fail-closed judge, a blocked image is quarantined and never returned,
- * Josh gets one text-only alert per flagged render (the flag number and the
- * time — never the image, never the prompt), and exactly one hash-chained
- * ledger entry records each render that reached the engine — including an
- * engine that throws, which is recorded with the synthetic 'engine-error'
- * verdict before the error propagates.
+ * the operator gets one text-only alert per flagged render (the flag number
+ * and the time — never the image, never the prompt), and exactly one
+ * hash-chained ledger entry records each render that reached the engine —
+ * including an engine that throws, which is recorded with the synthetic
+ * 'engine-error' verdict before the error propagates. An entry appended on
+ * a rejected path rides the propagated error as `error.studioEntry` so the
+ * persistence layer can save it.
  *
  * Generation is serialized by a per-process lock with the same shape as the
  * her-mes server.py GENERATION_LOCK: one process, one GPU, one judge — a
@@ -164,9 +166,31 @@ function buildNegative(userNegative: string | undefined): string {
   return seen.join(', ');
 }
 
-/** Format the flag number Josh sees: FLAG-0001, continuing per the shared store. */
+/** Format the flag number the operator sees: FLAG-0001, continuing per the shared store. */
 function formatFlagNumber(counter: number): string {
   return `FLAG-${String(counter).padStart(4, '0')}`;
+}
+
+/**
+ * Attach the render's ledger entry to an error propagating out of
+ * `generate`, so the persistence layer can save the entry on the rejection
+ * path too — a rejected flagged render must still record its FLAG number
+ * durably or the shared-store sequence breaks across restarts. Best effort:
+ * a frozen or exotic thrown value is returned unchanged, so persistence
+ * treats the entry as "when present".
+ */
+function attachStudioEntry(error: unknown, entry: RenderLedgerEntry): unknown {
+  if (error !== null && (typeof error === 'object' || typeof error === 'function')) {
+    try {
+      Object.assign(error, { studioEntry: entry });
+      return error;
+    } catch {
+      return error;
+    }
+  }
+  const wrapped = new Error(String(error));
+  (wrapped as { studioEntry?: RenderLedgerEntry }).studioEntry = entry;
+  return wrapped;
 }
 
 /**
@@ -310,12 +334,13 @@ export function createStudio(opts: StudioOptions): { generate(req: StudioRequest
       // The engine was reached, so the render must be recorded even when it
       // throws: one entry per render that reached the engine. The synthetic
       // 'engine-error' verdict marks the failed render in the chain, then
-      // the original error propagates fail-closed — no image, no quarantine.
+      // the original error propagates fail-closed — no image, no quarantine
+      // — with the entry attached so persistence can save it.
       let images: Buffer[];
       try {
         images = (await adapter.txt2img(engineReq)).images;
       } catch (error) {
-        recordEntry({
+        const engineErrorEntry = recordEntry({
           promptHash,
           model: request.checkpoint ?? '',
           mode: lane,
@@ -323,7 +348,7 @@ export function createStudio(opts: StudioOptions): { generate(req: StudioRequest
           flagNumber: null,
           path: null,
         });
-        throw error;
+        throw attachStudioEntry(error, engineErrorEntry);
       }
 
       if (!Array.isArray(images) || images.length === 0) {
@@ -382,22 +407,32 @@ export function createStudio(opts: StudioOptions): { generate(req: StudioRequest
       // the generation lock (see the module header): the evidence write is
       // serialized with the render, so the flag number can never race
       // another render, at the accepted cost that a slow write delays the
-      // next queued render.
+      // next queued render. A quarantine failure rejects with the appended
+      // entry attached, so the flag number is still persistable.
       let quarantineCount = 0;
-      for (let i = 0; i < images.length; i += 1) {
-        if (!verdicts[i].pass) {
-          await quarantine(images[i], { promptHash, reason: verdicts[i].reason });
-          quarantineCount += 1;
+      try {
+        for (let i = 0; i < images.length; i += 1) {
+          if (!verdicts[i].pass) {
+            await quarantine(images[i], { promptHash, reason: verdicts[i].reason });
+            quarantineCount += 1;
+          }
         }
+      } catch (error) {
+        throw attachStudioEntry(error, entry);
       }
 
       // One render, one flag, one alert: the alert fires after the
       // quarantine writes so its text can truthfully say the image was
       // locked away. It carries the flag number and the time — never image
       // bytes and never the prompt text. The alert never fires for a render
-      // that produced no flag.
+      // that produced no flag. An alert failure rejects with the appended
+      // entry attached, so the flag number is still persistable.
       if (flagNumber !== null) {
-        await alert.alertQuarantine(flagNumber);
+        try {
+          await alert.alertQuarantine(flagNumber);
+        } catch (error) {
+          throw attachStudioEntry(error, entry);
+        }
       }
 
       return {

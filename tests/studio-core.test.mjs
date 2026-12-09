@@ -713,3 +713,70 @@ test('a judge verdict with a blank reason blocks fail-closed', async () => {
     assert.equal(quarantine.calls.length, 1);
   }
 });
+
+// --- Fix round: rejection paths carry the ledger entry ----------------------
+// A rejected render still appended its entry to the in-memory chain. The
+// entry must ride the propagated error so the persistence layer can save it
+// on the rejection path too — otherwise a flagged render whose alert or
+// quarantine fails is recorded nowhere durable and FLAG continuity breaks
+// across restarts.
+
+test('a quarantine failure carries the appended ledger entry on the error', async () => {
+  const boom = new Error('quarantine store down');
+  const { studio } = makeStudio({
+    judge: makeJudge(() => ({ pass: false, reason: 'unsafe' })),
+    quarantine: {
+      calls: [],
+      async fn() {
+        throw boom;
+      },
+    },
+  });
+
+  const thrown = await studio
+    .generate({ prompt: 'a normal scene', lane: 'nsfw' })
+    .catch((error) => error);
+
+  assert.equal(thrown, boom);
+  assert.ok(thrown.studioEntry, 'the rejection must carry the ledger entry for persistence');
+  assert.equal(thrown.studioEntry.detail.flagNumber, 'FLAG-0001');
+  assert.deepEqual(thrown.studioEntry.detail.verdict, { pass: false, reason: 'unsafe' });
+});
+
+test('an alert failure carries the appended ledger entry on the error', async () => {
+  const boom = new Error('hermes channel down');
+  const { studio } = makeStudio({
+    judge: makeJudge(() => ({ pass: false, reason: 'unsafe' })),
+    alert: {
+      async alertQuarantine() {
+        throw boom;
+      },
+    },
+  });
+
+  const thrown = await studio
+    .generate({ prompt: 'a normal scene', lane: 'nsfw' })
+    .catch((error) => error);
+
+  assert.equal(thrown, boom);
+  assert.ok(thrown.studioEntry, 'the rejection must carry the ledger entry for persistence');
+  assert.equal(thrown.studioEntry.detail.flagNumber, 'FLAG-0001');
+});
+
+test('an engine failure carries its engine-error entry on the propagated error', async () => {
+  const boom = new Error('engine offline');
+  const { studio } = makeStudio({
+    adapter: makeAdapter(() => {
+      throw boom;
+    }),
+  });
+
+  const thrown = await studio
+    .generate({ prompt: 'a normal scene', lane: 'sfw' })
+    .catch((error) => error);
+
+  assert.equal(thrown, boom);
+  assert.ok(thrown.studioEntry, 'the rejection must carry the ledger entry for persistence');
+  assert.equal(thrown.studioEntry.detail.verdict.reason, 'engine-error');
+  assert.equal(thrown.studioEntry.detail.flagNumber, null);
+});

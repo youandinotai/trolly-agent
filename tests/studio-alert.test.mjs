@@ -114,6 +114,7 @@ test('the alert text carries the flag number and the time, and states the image 
 
   assert.equal(sent.length, 1);
   assert.ok(sent[0].includes('FLAG-0004'));
+  assert.ok(!sent[0].includes('FLAG FLAG'), 'the flag number must appear exactly once');
   assert.match(sent[0], /time: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
   assert.match(sent[0], /not shown, shared, or deleted/i);
 });

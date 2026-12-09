@@ -1,15 +1,15 @@
 /**
  * Text-only quarantine alerts for the in-house generation studio.
  *
- * When the studio quarantines a flagged render, Josh must be reached by
- * TEXT ONLY: the flag number and the time — never the image, never the
- * prompt text, never a path. `createStudioAlert` builds that channel. An
- * explicit channel passed in wins; otherwise the hermes-send channel is
- * the default when a Hermes binary is configured (`TROLLY_HERMES_BIN`,
- * with `TROLLY_SAFETY_ALERT_TARGET` naming the target), and a silent
- * placeholder is used otherwise so a studio with no alert configuration
- * still runs. A configured channel that fails surfaces its failure instead
- * of silently dropping the alert.
+ * When the studio quarantines a flagged render, the operator must be
+ * reached by TEXT ONLY: the flag number and the time — never the image,
+ * never the prompt text, never a path. `createStudioAlert` builds that
+ * channel. An explicit channel passed in wins; otherwise the hermes-send
+ * channel is the default when a Hermes binary is configured
+ * (`TROLLY_HERMES_BIN`, with `TROLLY_SAFETY_ALERT_TARGET` naming the
+ * target), and a silent placeholder is used otherwise so a studio with no
+ * alert configuration still runs. A configured channel that fails surfaces
+ * its failure instead of silently dropping the alert.
  */
 
 import { spawn } from 'node:child_process';
@@ -35,10 +35,10 @@ export interface StudioAlert {
   alertQuarantine(flagNumber: string): Promise<void>;
 }
 
-/** The one line Josh reads. No image bytes, no prompt, no paths. */
+/** The one line the operator reads. No image bytes, no prompt, no paths. */
 function formatQuarantineAlert(flagNumber: string, now: () => Date): string {
   return [
-    `SAFETY FLAG ${flagNumber}`,
+    `SAFETY ${flagNumber}`,
     `time: ${now().toISOString()}`,
     '',
     'The image was moved to the locked evidence folder and logged. It was not shown, shared, or deleted.',

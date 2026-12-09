@@ -46,11 +46,16 @@ const studio = createStudio({
 - **Persistence / FLAG continuity** — load the ledger chain from disk into
   `initialChain` at startup (it is verified with `verifyRenderLedger`; a
   tampered chain refuses to start the studio), and persist after each
-  `result.entry` append. The next flag number is one past the highest
-  `FLAG-xxxx` already in the chain, so numbering continues the shared
-  store's sequence across restarts and can never collide with a number
-  already held. One render records one flag; extra blocked images in a
-  batch quarantine under the render's flag.
+  `result.entry` append. On the rejection paths too: a generate() call that
+  rejects (quarantine failure, alert failure, or engine failure) still
+  appended its entry, and the propagated error carries it as
+  `error.studioEntry` — persist it when present. A flagged render must
+  never exist in the evidence store without its ledger entry on disk, or
+  the next startup would reissue its FLAG number and break the audit chain.
+  The next flag number is one past the highest `FLAG-xxxx` already in the
+  chain, so numbering continues the shared store's sequence across restarts
+  and can never collide with a number already held. One render records one
+  flag; extra blocked images in a batch quarantine under the render's flag.
 - **Quarantine** — one shared safety root for the whole node; trolly-agent's
   quarantine becomes a pointer to the same root her-mes uses. Never delete,
   keep for at least a year, record prompt hash (never the prompt text),
