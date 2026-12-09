@@ -2,7 +2,7 @@
 
 Follow `AGENTS.md`. This file exists so Gemini loads the same rules.
 
-- Repo: `youandinotai/trolly-agent` only. Never the mission account's repos.
+- Repo: `youandinotai/trolly-agent` only. Never a repo on the clean account.
 - No healthcare specialist. Adult mode, After Dark, MCP connections/tool calls, and Vault access require a self-reported 21+ age check; it is not identity verification. No minors or gore; blood and gore stay in the negative.
 - The floating avatar is the Hermes hatch pet on the right. A click runs Clean. No corner chip.
 - Stage holds every send in the Director panel until Run. Stop makes no model call. Image, video, and edit jobs stay in chat on `artokun/gemma4-comfyui-mcp:e2b` only. Comfy is the disconnected `comfyui-mcp` template. After Connect and Run, one tool round may call it.
