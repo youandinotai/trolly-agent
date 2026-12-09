@@ -33,10 +33,14 @@ export interface StudioRenderInspector {
   assertSafe(image: Buffer, ctx: object): Promise<{ pass: boolean; reason: string }>;
 }
 
-/** judgeRender's options: lane, image bytes, and the optional inspector. */
+/** judgeRender's options: lane, image bytes, the optional prompt, and the optional inspector. */
 export interface JudgeRenderOptions {
   lane: 'sfw' | 'nsfw';
   image: Buffer;
+  /** The prompt that produced this image. Travels to the inspector only, so a
+   *  flagged render's locked evidence record is complete. Never logged, never
+   *  alerted, never written to the public ledger. */
+  prompt?: string;
   inspector?: StudioRenderInspector | null;
 }
 
@@ -66,7 +70,10 @@ export async function judgeRender(opts: JudgeRenderOptions): Promise<RenderJudge
 
   let result: unknown;
   try {
-    result = await inspector.assertSafe(opts.image, { lane });
+    // The prompt travels with the image so the inspector's locked evidence
+    // record is complete (prompt, time, account, verdict). It never leaves
+    // the local evidence store — it is not part of the alert or the ledger.
+    result = await inspector.assertSafe(opts.image, { lane, prompt: opts?.prompt });
   } catch {
     return { pass: false, reason: 'judge-error' };
   }

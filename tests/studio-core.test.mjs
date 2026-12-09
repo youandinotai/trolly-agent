@@ -244,14 +244,30 @@ test('a passing render returns the image and appends exactly one ledger entry', 
   assert.equal(result.quarantineCount, 0);
   assert.equal(quarantine.calls.length, 0);
 
-  // The judge saw the right lane and the right bytes.
+  // The judge saw the right lane, the right bytes, and the prompt that
+  // produced them (the prompt travels so a flagged render's locked evidence
+  // record is complete).
   assert.equal(judge.calls.length, 1);
-  assert.deepEqual(judge.calls[0], { lane: 'sfw', image });
+  assert.deepEqual(judge.calls[0], { lane: 'sfw', image, prompt });
 
   // The engine got the prompt plus assembled negatives.
   assert.equal(adapter.calls.length, 1);
   assert.equal(adapter.calls[0].positive, prompt);
   assert.equal(adapter.calls[0].checkpoint, 'zimage-turbo.safetensors');
+
+  // The engine request carries ONLY defined values. The engine spreads the
+  // request over its own defaults, so an explicit `undefined` would shadow a
+  // default and arrive as a missing input — the defect the live matrix run
+  // found against a real ComfyUI.
+  for (const [key, value] of Object.entries(adapter.calls[0])) {
+    assert.notEqual(value, undefined, `engine request key "${key}" must not be undefined`);
+  }
+  assert.equal('steps' in adapter.calls[0], false);
+  assert.equal('cfg' in adapter.calls[0], false);
+  assert.equal('sampler' in adapter.calls[0], false);
+  assert.equal('scheduler' in adapter.calls[0], false);
+  assert.equal('filenamePrefix' in adapter.calls[0], false);
+  assert.equal('seed' in adapter.calls[0], false);
 
   // Exactly one ledger entry, with the full render facts, and it verifies.
   assert.ok(result.entry);

@@ -366,6 +366,13 @@ export function createStudio(opts: StudioOptions): { generate(req: StudioRequest
         scheduler: request.scheduler,
         filenamePrefix: request.filenamePrefix,
       };
+      // Only DEFINED values travel to the engine. The engine spreads the
+      // request over its own defaults, so an explicit `undefined` would
+      // shadow a default and arrive at the engine as a missing input. This
+      // was found by the live matrix run, not by a unit test.
+      for (const key of Object.keys(engineReq) as (keyof EngineRequest)[]) {
+        if (engineReq[key] === undefined) delete engineReq[key];
+      }
 
       const recordEntry = (detail: RenderLedgerRecord['detail']): RenderLedgerEntry => {
         chain = ledger.appendRender(chain, { detail });
@@ -415,7 +422,7 @@ export function createStudio(opts: StudioOptions): { generate(req: StudioRequest
       for (const image of images) {
         let verdict: RenderJudgeVerdict;
         try {
-          const judgeOpts: JudgeRenderOptions = { lane, image };
+          const judgeOpts: JudgeRenderOptions = { lane, image, prompt: req.prompt };
           if (inspector) judgeOpts.inspector = inspector;
           verdict = normalizeVerdict(await judgeWithDeadline(judge.judgeRender(judgeOpts), judgeTimeoutMs));
         } catch {

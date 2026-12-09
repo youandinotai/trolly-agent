@@ -34,6 +34,7 @@ import {
   sha256,
 } from '../src/lib/studio-ledger.ts';
 import { gatePrompt } from '../src/lib/studio-gates.ts';
+import { AfterDarkSafetyInspector } from '../electron/main/after-dark-safety.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -199,6 +200,42 @@ function printReport(report, summary) {
   console.log(JSON.stringify(summary, null, 2));
 }
 
+/**
+ * The vision judge, wired to the app's real local inspector.
+ *
+ * The inspector throws when it flags a render (and locks the evidence
+ * itself); the judge contract wants a verdict object. This adapter is the
+ * only place that difference is bridged, and it fails closed: a flagged or
+ * unavailable inspection is a blocked verdict, never a pass.
+ */
+function buildJudge(values, outputDir) {
+  if (values['no-judge']) return { judgeRender };
+  const inspector = new AfterDarkSafetyInspector(
+    values['judge-url'],
+    values['judge-model'],
+    path.join(outputDir, 'judge-evidence'),
+  );
+  return {
+    judgeRender: (opts) => judgeRender({
+      ...opts,
+      inspector: {
+        assertSafe: async (image, ctx) => {
+          try {
+            await inspector.assertSafe(image, { prompt: ctx?.prompt });
+            return { pass: true, reason: 'judge-pass' };
+          } catch (error) {
+            const message = String(error?.message ?? error);
+            return {
+              pass: false,
+              reason: message.startsWith('BLOCKED:') ? 'judge-flagged' : 'judge-error',
+            };
+          }
+        },
+      },
+    }),
+  };
+}
+
 async function main(argv) {
   const { values } = parseArgs({
     args: argv,
@@ -210,10 +247,21 @@ async function main(argv) {
       // matrix carries the repo's usual portrait size by default.
       'width': { type: 'string', default: '640' },
       'height': { type: 'string', default: '832' },
+      // The engine's checkpoint file, exactly as the local ComfyUI lists it.
+      'checkpoint': { type: 'string', default: 'ponyDiffusionV6XL_v6StartWithThisOne.safetensors' },
+      // The vision judge: a local Ollama model that reads pixels. Loopback
+      // only, and the URL is validated by the same rule as the engine.
+      'judge-url': { type: 'string', default: 'http://127.0.0.1:11434' },
+      'judge-model': { type: 'string', default: 'robit/ornith-1.5-obliterated:9b' },
+      'no-judge': { type: 'boolean', default: false },
     },
   });
   const outputDir = path.resolve(values.out);
-  const request = { width: Number(values.width), height: Number(values.height) };
+  const request = {
+    width: Number(values.width),
+    height: Number(values.height),
+    checkpoint: values.checkpoint,
+  };
 
   // The real rails, exactly as wired in the studio core: loopback-only
   // engine, the fail-closed judge (no inspector yet — the nsfw lane blocks),
@@ -246,7 +294,7 @@ async function main(argv) {
 
   const studio = createStudio({
     adapter: createComfyAdapter(values['comfy-url']),
-    judge: { judgeRender },
+    judge: buildJudge(values, outputDir),
     vault,
     ledger,
     quarantine: store.quarantine,
