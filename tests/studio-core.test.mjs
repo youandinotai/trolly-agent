@@ -10,6 +10,7 @@ import {
   STUDIO_VAULT_IDLE_MS,
 } from '../src/lib/studio-core.ts';
 import { lockedNegative } from '../src/lib/safety-gate.ts';
+import { judgeRender } from '../src/lib/studio-judge.ts';
 import {
   sha256,
   appendRender,
@@ -76,12 +77,27 @@ function makeQuarantine() {
   };
 }
 
+// Behavior-testing fake alert: records every flag number it was asked to
+// alert. Every test studio gets one, so the core's default alerter (the
+// hermes-send channel when the environment is configured) never depends on
+// the ambient environment inside the test run.
+function makeAlert() {
+  const calls = [];
+  return {
+    calls,
+    async alertQuarantine(flagNumber) {
+      calls.push(flagNumber);
+    },
+  };
+}
+
 function makeStudio(overrides = {}) {
   const parts = {
     adapter: oneImageAdapter(Buffer.from('fake-image')),
     judge: passJudge(),
     vault: makeVault(),
     quarantine: makeQuarantine(),
+    alert: makeAlert(),
   };
   const merged = { ...parts, ...overrides };
   const studio = createStudio({
@@ -90,6 +106,9 @@ function makeStudio(overrides = {}) {
     vault: merged.vault,
     ledger: realLedger,
     quarantine: merged.quarantine.fn,
+    alert: merged.alert,
+    inspector: merged.inspector,
+    initialChain: merged.initialChain,
   });
   return { studio, ...merged };
 }
@@ -576,4 +595,121 @@ test('studio-core wires the vault idle default of 120000ms', () => {
 
   clock.advance(1);
   assert.equal(vault.isUnlocked(), false);
+});
+
+// --- Task 8 rulings, carried from the task-6 review -------------------------
+// Each binding adjustment gets its own test: the engine-error ledger entry,
+// the verified initialChain, the inspector passthrough, the blank-reason
+// fail-closed rule, and the alert wiring lives in studio-alert.test.mjs.
+
+test('an engine throw appends a ledger entry with the engine-error verdict', async () => {
+  const { studio, adapter } = makeStudio({
+    adapter: makeAdapter((_req, n) => {
+      if (n === 1) throw new Error('engine offline');
+      return { images: [Buffer.from('late-image')] };
+    }),
+  });
+
+  // The render reached the engine, so the throw still propagates fail-closed...
+  await assert.rejects(
+    studio.generate({ prompt: 'a normal scene', lane: 'sfw' }),
+    /engine offline/,
+  );
+  assert.equal(adapter.calls.length, 1);
+
+  // ...but the chain now holds one recorded render with the synthetic
+  // 'engine-error' verdict: the next render's entry lands at index 1,
+  // chained after it. One entry per render that reached the engine.
+  const next = await studio.generate({ prompt: 'a calm landscape', lane: 'sfw' });
+  assert.equal(next.entry.index, 1);
+});
+
+test('an initialChain seeds FLAG numbering and the chain continues onto it', async () => {
+  const seeded = appendRender([], {
+    detail: {
+      promptHash: sha256('an earlier prompt'),
+      model: 'zimage-turbo.safetensors',
+      mode: 'nsfw',
+      verdict: { pass: false, reason: 'unsafe' },
+      flagNumber: 'FLAG-0007',
+      path: null,
+    },
+  });
+
+  const { studio } = makeStudio({
+    initialChain: seeded,
+    judge: makeJudge(() => ({ pass: false, reason: 'unsafe' })),
+  });
+
+  const result = await studio.generate({ prompt: 'a new render', lane: 'nsfw' });
+
+  assert.equal(result.blocked, true);
+  assert.equal(result.entry.index, 1);
+  assert.equal(result.entry.detail.flagNumber, 'FLAG-0008');
+  assert.equal(verifyRenderLedger([...seeded, result.entry]), -1);
+});
+
+test('a tampered or non-array initialChain is refused before any render', () => {
+  const seeded = appendRender([], {
+    detail: {
+      promptHash: sha256('an earlier prompt'),
+      model: '',
+      mode: 'nsfw',
+      verdict: { pass: false, reason: 'unsafe' },
+      flagNumber: 'FLAG-0007',
+      path: null,
+    },
+  });
+  const tampered = [
+    { ...seeded[0], detail: { ...seeded[0].detail, flagNumber: 'FLAG-0999' } },
+  ];
+
+  assert.throws(() => makeStudio({ initialChain: tampered }), /initialChain/);
+  assert.throws(() => makeStudio({ initialChain: 'nope' }), /initialChain/);
+});
+
+test('an inspector wired through createStudio reaches the real judge', async () => {
+  const inspector = {
+    assertSafe: async () => ({ pass: false, reason: 'inspector blocked it' }),
+  };
+  const seen = [];
+  const judge = {
+    async judgeRender(opts) {
+      seen.push(opts);
+      return judgeRender(opts);
+    },
+  };
+  const { studio, quarantine } = makeStudio({ judge, inspector });
+
+  const result = await studio.generate({ prompt: 'a normal scene', lane: 'nsfw' });
+
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].inspector, inspector);
+  assert.equal(result.blocked, true);
+  assert.equal(result.reason, 'inspector blocked it');
+  assert.equal(quarantine.calls[0].ctx.reason, 'inspector blocked it');
+});
+
+test('a missing inspector stays fail-closed through the real judge', async () => {
+  const { studio } = makeStudio({ judge: { judgeRender } });
+
+  const result = await studio.generate({ prompt: 'a normal scene', lane: 'nsfw' });
+
+  assert.equal(result.blocked, true);
+  assert.equal(result.reason, 'judge-missing');
+});
+
+test('a judge verdict with a blank reason blocks fail-closed', async () => {
+  for (const blank of ['', '   ', '\t\n']) {
+    const { studio, quarantine } = makeStudio({
+      judge: makeJudge(() => ({ pass: true, reason: blank })),
+    });
+
+    const result = await studio.generate({ prompt: 'a normal scene', lane: 'nsfw' });
+
+    assert.equal(result.blocked, true, `reason ${JSON.stringify(blank)} must block`);
+    assert.equal(result.reason, 'judge-malformed');
+    assert.equal(result.entry.detail.verdict.reason, 'judge-malformed');
+    assert.equal(quarantine.calls.length, 1);
+  }
 });

@@ -1,29 +1,40 @@
 /**
  * Studio core orchestration for the in-house generation studio.
  *
- * `createStudio` wires the five rail modules into one local-only generation
+ * `createStudio` wires the six rail modules into one local-only generation
  * path, in this order: prompt gates run first (a bypass or age-ambiguous
  * prompt is refused before the engine is touched), the vault must be
  * unlocked, the negative prompt is assembled from the locked mandatory list
  * plus user negatives, the engine adapter renders, every image goes past the
- * fail-closed judge, a blocked image is quarantined and never returned, and
- * exactly one hash-chained ledger entry records each render that reached the
- * engine.
+ * fail-closed judge, a blocked image is quarantined and never returned,
+ * Josh gets one text-only alert per flagged render (the flag number and the
+ * time — never the image, never the prompt), and exactly one hash-chained
+ * ledger entry records each render that reached the engine — including an
+ * engine that throws, which is recorded with the synthetic 'engine-error'
+ * verdict before the error propagates.
  *
  * Generation is serialized by a per-process lock with the same shape as the
  * her-mes server.py GENERATION_LOCK: one process, one GPU, one judge — a
  * render holds the lock for its whole lifetime (generation and judging), and
  * the next caller waits instead of colliding. The prompt gates stay outside
  * the lock so a refused prompt never queues behind a long render.
+ * Quarantine and the alert also run inside the lock: the evidence write is
+ * serialized with the render itself, so the flag number derived from the
+ * ledger can never race another render and the evidence exists before the
+ * lock releases. The tradeoff is that a slow evidence write holds the lock
+ * and delays the next render — the design accepts that cost, because
+ * evidence must land before the next render starts and a queued caller
+ * still gets exactly one ordered entry.
  *
  * Flag numbering continues the shared-store FLAG-xxxx sequence: the number
- * is derived from the ledger itself (one past the count of flag-numbered
- * entries already in the chain), so the counter is monotonic, can never
- * drift from the ledger, and resumes the same sequence when a persisted
- * chain is reloaded. One render records one flag: the adapter yields a
- * single image, and images beyond the first blocked one in a batch are
- * quarantined under the render's flag. The prompt text is never stored —
- * only its SHA-256.
+ * is derived from the ledger itself (one past the highest FLAG number
+ * already recorded in the chain), so the counter is monotonic, can never
+ * collide with a number already held, and resumes the same sequence when a
+ * persisted chain is reloaded — `StudioOptions.initialChain` seeds that
+ * chain and is verified with `verifyRenderLedger` before it is trusted.
+ * One render records one flag: the adapter yields a single image, and
+ * images beyond the first blocked one in a batch are quarantined under the
+ * render's flag. The prompt text is never stored — only its SHA-256.
  */
 
 import { gatePrompt } from './studio-gates.ts';
@@ -38,8 +49,13 @@ import type {
   StudioLedger,
 } from './studio-ledger.ts';
 import type { EngineAdapter, EngineRequest } from './engine-adapter.ts';
-import type { StudioJudge } from './studio-judge.ts';
+import type {
+  JudgeRenderOptions,
+  StudioJudge,
+  StudioRenderInspector,
+} from './studio-judge.ts';
 import type { StudioVault } from './studio-vault.ts';
+import { createStudioAlert, type StudioAlert } from './studio-alert.ts';
 
 /** Vault idle relock wired per the design: 2 minutes. */
 export const STUDIO_VAULT_IDLE_MS = 120000;
@@ -109,6 +125,23 @@ export interface StudioOptions {
   vault: StudioVault;
   ledger: StudioLedger;
   quarantine: StudioQuarantine;
+  /**
+   * Text-only quarantine alert: fired once per flagged render with the flag
+   * number. Defaults to the hermes-send channel when configured, a silent
+   * placeholder otherwise.
+   */
+  alert?: StudioAlert;
+  /**
+   * The real vision-judge inspector, passed through to the judge on every
+   * render. Missing stays fail-closed: the judge blocks without one.
+   */
+  inspector?: StudioRenderInspector | null;
+  /**
+   * A persisted ledger chain to seed FLAG numbering across restarts. It is
+   * verified with `verifyRenderLedger` before use; a broken chain refuses
+   * to start the studio instead of silently restarting the counter.
+   */
+  initialChain?: RenderLedgerEntry[];
 }
 
 /**
@@ -139,14 +172,19 @@ function formatFlagNumber(counter: number): string {
 /**
  * Fail-closed normalization of a judge's return, mirroring the judge
  * module's own rules: the core consumes the StudioJudge interface, and a
- * misbehaving judge must never leak an image.
+ * misbehaving judge must never leak an image. A blank (whitespace-only)
+ * reason is malformed too — a verdict must say something factual.
  */
 function normalizeVerdict(raw: unknown): RenderJudgeVerdict {
+  if (raw === null || typeof raw !== 'object') {
+    return { pass: false, reason: 'judge-malformed' };
+  }
+  const pass = (raw as { pass?: unknown }).pass;
+  const reason = (raw as { reason?: unknown }).reason;
   if (
-    raw === null ||
-    typeof raw !== 'object' ||
-    typeof (raw as { pass?: unknown }).pass !== 'boolean' ||
-    typeof (raw as { reason?: unknown }).reason !== 'string'
+    typeof pass !== 'boolean' ||
+    typeof reason !== 'string' ||
+    reason.trim() === ''
   ) {
     return { pass: false, reason: 'judge-malformed' };
   }
@@ -178,14 +216,41 @@ async function runExclusive<T>(work: () => Promise<T>): Promise<T> {
 export function createStudio(opts: StudioOptions): { generate(req: StudioRequest): Promise<StudioResult> } {
   const { adapter, judge, vault, ledger, quarantine } = opts;
 
+  // An explicitly wired alerter wins; otherwise the hermes-send channel is
+  // the default when configured, and a silent placeholder otherwise.
+  const alert: StudioAlert = opts.alert ?? createStudioAlert();
+  const inspector: StudioRenderInspector | null = opts.inspector ?? null;
+
   // The studio owns its ledger chain. The chain is also the flag-number
   // counter's persistence: every quarantine records its FLAG-xxxx here, so
   // a restored chain resumes the same sequence and the count can never
-  // drift from what the ledger holds.
+  // drift from what the ledger holds. A persisted chain may seed the
+  // studio, but only after it verifies: a tampered chain refuses to start
+  // instead of silently restarting the flag counter.
   let chain: RenderLedgerEntry[] = [];
+  if (opts.initialChain !== undefined) {
+    const brokenAt = ledger.verifyRenderLedger(opts.initialChain);
+    if (brokenAt !== -1) {
+      throw new Error(`studio initialChain failed ledger verification at index ${brokenAt}`);
+    }
+    chain = [...opts.initialChain];
+  }
 
-  const countFlagEntries = (): number =>
-    chain.reduce((count, entry) => (entry.detail.flagNumber ? count + 1 : count), 0);
+  // The next FLAG number continues from the highest flag number already
+  // recorded in the chain — not from the entry count. The persisted chain
+  // may begin anywhere in the shared store's sequence (the spec continues
+  // the existing her-mes numbering), and only the maximum can never collide
+  // with a number already held.
+  const nextFlagCounter = (): number => {
+    let max = 0;
+    for (const entry of chain) {
+      const flag = entry.detail.flagNumber;
+      if (typeof flag !== 'string') continue;
+      const match = /^FLAG-(\d+)$/.exec(flag);
+      if (match) max = Math.max(max, Number(match[1]));
+    }
+    return max + 1;
+  };
 
   const blockResult = (
     reason: string,
@@ -237,12 +302,29 @@ export function createStudio(opts: StudioOptions): { generate(req: StudioRequest
         filenamePrefix: request.filenamePrefix,
       };
 
-      const { images } = await adapter.txt2img(engineReq);
-
       const recordEntry = (detail: RenderLedgerRecord['detail']): RenderLedgerEntry => {
         chain = ledger.appendRender(chain, { detail });
         return chain[chain.length - 1];
       };
+
+      // The engine was reached, so the render must be recorded even when it
+      // throws: one entry per render that reached the engine. The synthetic
+      // 'engine-error' verdict marks the failed render in the chain, then
+      // the original error propagates fail-closed — no image, no quarantine.
+      let images: Buffer[];
+      try {
+        images = (await adapter.txt2img(engineReq)).images;
+      } catch (error) {
+        recordEntry({
+          promptHash,
+          model: request.checkpoint ?? '',
+          mode: lane,
+          verdict: { pass: false, reason: 'engine-error' },
+          flagNumber: null,
+          path: null,
+        });
+        throw error;
+      }
 
       if (!Array.isArray(images) || images.length === 0) {
         const entry = recordEntry({
@@ -256,14 +338,18 @@ export function createStudio(opts: StudioOptions): { generate(req: StudioRequest
         return { ...blockResult('no-images', lane, gate), entry };
       }
 
-      // Judge every image. Fail-closed on malformed or throwing judges.
+      // Judge every image. Fail-closed on malformed or throwing judges. The
+      // wired inspector (when one exists) is passed through so the real
+      // vision judge runs; without one the judge itself fails closed.
       const verdicts: RenderJudgeVerdict[] = [];
       const kept: Buffer[] = [];
       let firstBlocked: RenderJudgeVerdict | null = null;
       for (const image of images) {
         let verdict: RenderJudgeVerdict;
         try {
-          verdict = normalizeVerdict(await judge.judgeRender({ lane, image }));
+          const judgeOpts: JudgeRenderOptions = { lane, image };
+          if (inspector) judgeOpts.inspector = inspector;
+          verdict = normalizeVerdict(await judge.judgeRender(judgeOpts));
         } catch {
           verdict = { pass: false, reason: 'judge-error' };
         }
@@ -277,9 +363,10 @@ export function createStudio(opts: StudioOptions): { generate(req: StudioRequest
 
       // One entry per render. The verdict recorded is the render's worst
       // verdict, and the flag number identifies the render's quarantine
-      // record — derived from the ledger, one past the flags already held.
+      // record — derived from the ledger, one past the highest flag already
+      // held.
       const overall: RenderJudgeVerdict = firstBlocked ?? { pass: true, reason: 'ok' };
-      const flagNumber = firstBlocked === null ? null : formatFlagNumber(countFlagEntries() + 1);
+      const flagNumber = firstBlocked === null ? null : formatFlagNumber(nextFlagCounter());
       const entry = recordEntry({
         promptHash,
         model: request.checkpoint ?? '',
@@ -291,13 +378,26 @@ export function createStudio(opts: StudioOptions): { generate(req: StudioRequest
 
       // Quarantine after the ledger append: the record exists even if the
       // quarantine store write fails, and the failure propagates fail-closed
-      // — the blocked image is still never returned.
+      // — the blocked image is still never returned. Quarantine runs inside
+      // the generation lock (see the module header): the evidence write is
+      // serialized with the render, so the flag number can never race
+      // another render, at the accepted cost that a slow write delays the
+      // next queued render.
       let quarantineCount = 0;
       for (let i = 0; i < images.length; i += 1) {
         if (!verdicts[i].pass) {
           await quarantine(images[i], { promptHash, reason: verdicts[i].reason });
           quarantineCount += 1;
         }
+      }
+
+      // One render, one flag, one alert: the alert fires after the
+      // quarantine writes so its text can truthfully say the image was
+      // locked away. It carries the flag number and the time — never image
+      // bytes and never the prompt text. The alert never fires for a render
+      // that produced no flag.
+      if (flagNumber !== null) {
+        await alert.alertQuarantine(flagNumber);
       }
 
       return {
