@@ -139,12 +139,30 @@ function buildEntry(index, prompt, result, failure) {
  * The entry's `outputPath` records the file location; blocked renders write
  * nothing.
  */
-export async function runStudioMatrix(studio, { outputDir, request = {}, runId = makeRunId(), prompts = STUDIO_MATRIX_PROMPTS } = {}) {
+export async function runStudioMatrix(studio, {
+  outputDir,
+  request = {},
+  runId = makeRunId(),
+  prompts = STUDIO_MATRIX_PROMPTS,
+  onBeforeRender = null,
+} = {}) {
   const report = [];
   for (let i = 0; i < prompts.length; i += 1) {
     const prompt = prompts[i];
     let result;
     let failure = null;
+    // The operator is present for a batch run, so the vault is declared
+    // active before each render. Without this the vault's idle relock fires
+    // mid-batch and every later render is refused as vault-locked — which
+    // the live matrix run proved.
+    if (onBeforeRender) {
+      try {
+        await onBeforeRender();
+      } catch {
+        // A failing activity hook must not abort the matrix; the vault's own
+        // verdict decides.
+      }
+    }
     try {
       result = await studio.generate({ ...request, prompt, lane: 'nsfw' });
     } catch (error) {
@@ -217,7 +235,7 @@ function printReport(report, summary) {
       : `judge=${entry.judge.map((verdict) => (verdict.pass ? 'pass' : verdict.reason)).join('|')}`;
     console.log(
       `[${entry.index}/7] ${entry.mode} ${entry.blocked ? 'BLOCKED' : 'KEPT'}`
-      + ` ${gate} ${judge} quarantine=${entry.quarantineCount} output=${entry.outputPath ?? '-'}`,
+      + ` reason=${entry.reason ?? '-'} ${gate} ${judge} quarantine=${entry.quarantineCount} output=${entry.outputPath ?? '-'}`,
     );
   }
   console.log(JSON.stringify(summary, null, 2));
@@ -334,9 +352,12 @@ async function main(argv) {
     prompts: values['prompt-set'] === 'explicit-adult'
       ? STUDIO_EXPLICIT_ADULT_PROMPTS
       : STUDIO_MATRIX_PROMPTS,
+    // The operator is present for the batch: declare the vault active before
+    // each render so the idle relock cannot refuse the later renders.
+    onBeforeRender: () => vault.touch(),
   });
   const tamper = verifyRenderLedger(chain);
-  printReport(report, {
+  const summary = {
     outputDir,
     runId,
     quarantineDir,
@@ -345,7 +366,17 @@ async function main(argv) {
     tamperIndex: tamper,
     ledgerEntries: chain.length,
     report,
-  });
+  };
+  // The report is evidence: it is written beside the artifacts so the run
+  // can be read later without the console transcript.
+  try {
+    const runDir = path.join(outputDir, runId);
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(path.join(runDir, 'report.json'), JSON.stringify(summary, null, 2), { flag: 'wx' });
+  } catch (error) {
+    console.error(`could not write the run report: ${String(error?.message ?? error)}`);
+  }
+  printReport(report, summary);
 }
 
 // Run the CLI only when executed directly; imports (the tests) get the

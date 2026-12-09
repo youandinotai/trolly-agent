@@ -111,6 +111,39 @@ test('the report has seven entries with the required fields even when every rend
 
 // --- End-to-end over the real createStudio ---------------------------------
 
+test('the runner declares operator activity before each render so the vault cannot self-lock mid-batch', async () => {
+  // The live matrix run proved this: the vault's idle relock fired part-way
+  // through a batch and every later render was refused as vault-locked.
+  const image = Buffer.from('engine-image-bytes');
+  const vault = createStudioVault();
+  vault.setPin('1234');
+  assert.equal(vault.unlock('1234'), true);
+
+  let touched = 0;
+  const studio = createStudio({
+    adapter: { async txt2img() { return { images: [image] }; } },
+    judge: { judgeRender },
+    vault,
+    ledger: { appendRender, verifyRenderLedger, archiveRender },
+    quarantine: async () => {},
+  });
+
+  const report = await runStudioMatrix(studio, {
+    onBeforeRender: () => {
+      touched += 1;
+      vault.touch();
+    },
+  });
+
+  assert.equal(touched, 7, 'the activity hook runs before every render');
+  assert.equal(report.length, 7);
+  // The vault is still open after the batch: no render was refused for a lock.
+  assert.equal(vault.isUnlocked(), true);
+  for (const entry of report) {
+    assert.notEqual(entry.reason, 'vault-locked', `render ${entry.index} was refused by the vault`);
+  }
+});
+
 test('the runner consumes createStudio: gate blocks precede the engine, the judge blocks the rest', async () => {
   const image = Buffer.from('engine-image-bytes');
   const adapterCalls = [];
