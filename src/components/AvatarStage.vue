@@ -242,9 +242,19 @@ function setScene(scene: { background: string; accent: string; lightIntensity: n
   engine?.setSceneLighting({ accent: scene.accent, intensity: scene.lightIntensity });
 }
 
+/** True once a model is loaded. Clothes need a body to fit. */
+function hasModel(): boolean {
+  return !!modelName.value;
+}
+
+/** The current stage render as a PNG data URL. Used for preview judging. */
+function snapshot(): string | null {
+  return engine?.snapshot() ?? null;
+}
+
 defineExpose({
   playSpeech, stopSpeech, loadModelData, setHair, setSmile,
-  applyGarment, removeGarment, clearGarments, setScene,
+  applyGarment, removeGarment, clearGarments, setScene, hasModel, snapshot,
 });
 
 watch(() => props.adult, (adult) => applyPresentation(adult));

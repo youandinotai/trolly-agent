@@ -81,6 +81,11 @@ contextBridge.exposeInMainWorld('trolly', {
     uploadAsset: (payload) => ipcRenderer.invoke('trolly:studio:asset:upload', payload),
     readAsset: (filePath) => ipcRenderer.invoke('trolly:studio:asset:read', filePath),
   },
+  locker: {
+    read: (characterName, fileName) => ipcRenderer.invoke('trolly:locker:read', characterName, fileName),
+    write: (characterName, store, fileName) => ipcRenderer.invoke('trolly:locker:write', characterName, store, fileName),
+    judgePreview: (payload) => ipcRenderer.invoke('trolly:locker:judge-preview', payload),
+  },
   media: {
     backends: () => ipcRenderer.invoke('trolly:media:backends'),
   },

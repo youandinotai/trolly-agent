@@ -3,7 +3,12 @@
 // judged BEFORE display. A missing, failing, or uncertain judge blocks the
 // preview. Nothing is deleted anywhere in this module.
 
-export type PreviewJudge = (image: Buffer, context?: { prompt?: string }) => Promise<void>;
+/**
+ * The judge receives raw preview bytes. `Uint8Array` keeps this module usable
+ * in the renderer (where `Buffer` does not exist); Electron main passes a real
+ * `Buffer`, which is a `Uint8Array`.
+ */
+export type PreviewJudge = (image: Uint8Array, context?: { prompt?: string }) => Promise<void>;
 
 export interface PreviewGateResult {
   pass: boolean;
@@ -19,7 +24,7 @@ export interface PreviewGateResult {
  */
 export async function gatePreview(options: {
   lane: 'sfw' | 'nsfw';
-  image: Buffer;
+  image: Uint8Array;
   judge?: PreviewJudge | null;
   prompt?: string;
 }): Promise<PreviewGateResult> {

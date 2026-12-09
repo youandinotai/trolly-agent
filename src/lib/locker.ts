@@ -2,7 +2,7 @@
 // Local-first data model with an append-only hash-chained ledger.
 // Nothing here is ever deleted: archive means hidden from active use, kept forever.
 
-import { createHash, randomUUID } from 'node:crypto';
+import { newId, sha256 as sha256Hex } from './locker-hash.ts';
 
 export type LockerKind = 'garment' | 'accessory' | 'carried';
 export type LockerSlot = 'head' | 'neck' | 'torso' | 'arms' | 'legs' | 'feet' | 'back' | 'hand';
@@ -97,8 +97,12 @@ export function emptyLocker(characterName: string): LockerDoc {
   };
 }
 
+/**
+ * The ledger digest. Byte-identical to Node's crypto digest, but portable:
+ * the renderer and Electron main must produce the same chain.
+ */
 export function sha256(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
+  return sha256Hex(text);
 }
 
 function entryBody(entry: Omit<LedgerEntry, 'hash'>): string {
@@ -169,7 +173,7 @@ function mutate(store: LockerStore, actor: LockerActor, action: string, detail: 
 }
 
 export function addItem(store: LockerStore, actor: LockerActor, item: NewLockerItem): LockerStore {
-  const id = item.id ?? randomUUID();
+  const id = item.id ?? newId();
   const { id: _omit, ...rest } = item;
   return mutate(store, actor, 'item_add', { id, name: item.name, slot: item.slot }, (doc) => {
     doc.items[id] = { id, ...rest, archived: false };
@@ -218,7 +222,7 @@ export function saveOutfit(store: LockerStore, actor: LockerActor, name: string,
   for (const id of itemIds) {
     colors[id] = { primaryColor: store.doc.items[id].primaryColor, secondaryColor: store.doc.items[id].secondaryColor };
   }
-  const id = randomUUID();
+  const id = newId();
   return mutate(store, actor, 'outfit_save', { id, name }, (doc) => {
     doc.outfits[id] = { id, name, itemIds: [...itemIds], colors };
   });
@@ -237,7 +241,7 @@ export function wearOutfit(store: LockerStore, actor: LockerActor, outfitId: str
 }
 
 export function addTote(store: LockerStore, actor: LockerActor, name: string): LockerStore {
-  const id = randomUUID();
+  const id = newId();
   return mutate(store, actor, 'tote_add', { id, name }, (doc) => {
     doc.totes[id] = { id, name, itemIds: [], archived: false };
   });

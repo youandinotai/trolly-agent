@@ -1,10 +1,14 @@
 <script setup lang="ts">
 // The Locker — our wardrobe panel. Our own layout, our own palette,
 // our own header and footer. Nothing here borrows another app's look.
+//
+// Persistence goes through the Electron bridge: the store lives on this
+// machine, outside the source tree, and never in git. The ledger is verified
+// on every load, and nothing is ever deleted.
 import { computed, reactive, ref, watch } from 'vue';
 import {
-  addItem, addTote, archiveItem, emptyStore, moveToTote, parseStore, saveOutfit,
-  serializeStore, setSchedule, unwearSlot, verifyLedger, wearItem, wearOutfit,
+  addItem, addTote, archiveItem, emptyStore, moveToTote, saveOutfit,
+  setSchedule, unwearSlot, verifyLedger, wearItem, wearOutfit,
   LOCKER_SCHEDULE_NAMES, LOCKER_SLOTS,
   type LockerItem, type LockerSchedule, type LockerSlot, type LockerStore,
 } from '../lib/locker';
@@ -12,17 +16,30 @@ import { LOCKER_CATALOG, catalogItem } from '../lib/locker-catalog';
 import { gatePreview, type PreviewJudge } from '../lib/locker-preview-gate';
 
 const props = withDefaults(defineProps<{
+  /** Whose closet this is. One store file per character. */
   characterName?: string;
+  /** The lane the app is in. The adult lane requires a passing judge. */
   lane?: 'sfw' | 'nsfw';
+  /** Optional file name inside the Locker folder. Defaults to the character. */
   storagePath?: string;
   /** Vision judge for adult-lane previews. Wire the real inspector at mount time. */
   previewJudge?: PreviewJudge | null;
+  /** The render to judge. The host supplies the avatar preview bytes. */
+  previewImage?: Uint8Array | null;
 }>(), {
   characterName: 'Avatar',
   lane: 'sfw',
   storagePath: '',
   previewJudge: null,
+  previewImage: null,
 });
+
+const emit = defineEmits<{
+  /** The worn slots changed. The host dresses the avatar from this. */
+  (event: 'worn-change', payload: { worn: Record<LockerSlot, string>; items: Record<string, LockerItem> }): void;
+  /** The adult-lane judge cleared or refused the preview. */
+  (event: 'preview-verdict', payload: { pass: boolean; reason: string }): void;
+}>();
 
 const store = reactive<LockerStore>(emptyStore(props.characterName));
 const ledgerOpen = ref(false);
@@ -30,44 +47,56 @@ const outfitName = ref('');
 const toteName = ref('');
 const activeSchedule = ref<LockerSchedule['name']>(LOCKER_SCHEDULE_NAMES[0]);
 const message = ref('');
-const previewGate = ref<string>('preview judging is wired only in the adult lane');
+const previewGate = ref(props.lane === 'nsfw'
+  ? 'the local judge must clear this preview before it is shown'
+  : 'clean lane: no visual judge required');
+/** In the adult lane nothing is shown until the judge clears it. */
+const previewApproved = ref(props.lane !== 'nsfw');
+const storagePath = ref(props.storagePath);
+const busy = ref(false);
+/** Only the newest verdict counts. */
+let gateToken = 0;
 
-async function readLocal(path: string): Promise<string | null> {
-  try {
-    const fs = await import('node:fs');
-    return fs.readFileSync(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
-async function writeLocal(path: string, text: string): Promise<boolean> {
-  try {
-    const fs = await import('node:fs');
-    fs.writeFileSync(path, text, 'utf8');
-    return true;
-  } catch {
-    return false;
-  }
+/** A plain, structured-cloneable copy. Reactive proxies cannot cross IPC. */
+function plainStore(): LockerStore {
+  return {
+    doc: JSON.parse(JSON.stringify(store.doc)),
+    ledger: JSON.parse(JSON.stringify(store.ledger)),
+  };
 }
 
 async function loadFromDisk() {
-  if (!props.storagePath) return;
-  const text = await readLocal(props.storagePath);
-  if (text === null) return;
+  if (busy.value) return;
+  busy.value = true;
   try {
-    const parsed = parseStore(text);
-    Object.assign(store, parsed);
+    const result = await window.trolly.locker.read(props.characterName, props.storagePath || undefined);
+    storagePath.value = result.path;
+    if (result.error) {
+      message.value = result.error;
+      return;
+    }
+    if (!result.store) {
+      message.value = 'A fresh closet. Nothing here yet.';
+      return;
+    }
+    Object.assign(store, result.store);
     message.value = 'Wardrobe loaded.';
+    emitWorn();
   } catch (error) {
     message.value = `Could not load wardrobe: ${String(error)}`;
+  } finally {
+    busy.value = false;
   }
 }
 
 async function saveToDisk() {
-  if (!props.storagePath) return;
-  const ok = await writeLocal(props.storagePath, serializeStore(store));
-  message.value = ok ? 'Wardrobe saved locally.' : 'Could not save wardrobe.';
+  try {
+    const result = await window.trolly.locker.write(props.characterName, plainStore(), props.storagePath || undefined);
+    storagePath.value = result.path;
+    message.value = 'Wardrobe saved locally.';
+  } catch (error) {
+    message.value = `Could not save wardrobe: ${String(error)}`;
+  }
 }
 
 function statusLine(): string {
@@ -94,33 +123,57 @@ function addFromCatalog(id: string) {
   const entry = catalog.find((c) => c.id === id);
   if (!entry) return;
   Object.assign(store, addItem(store, 'user', catalogItem(entry)));
-  saveToDisk();
+  void saveToDisk();
 }
 
+/**
+ * Judge the current preview. The clean lane needs no judge; the adult lane
+ * fails closed when no judge is wired or the judge refuses.
+ */
 async function runPreviewGate() {
+  const token = ++gateToken;
   if (props.lane !== 'nsfw') {
+    previewApproved.value = true;
     previewGate.value = 'clean lane: no visual judge required';
+    emit('preview-verdict', { pass: true, reason: 'clean lane: no visual judge required' });
     return;
   }
-  // Placeholder bytes stand in for the real render until the pipeline is wired.
-  const result = await gatePreview({ lane: 'nsfw', image: Buffer.from('locker-preview-placeholder'), judge: props.previewJudge });
-  previewGate.value = result.pass ? `judge cleared the preview (${result.reason})` : `preview blocked (${result.reason})`;
+  if (!props.previewImage) {
+    previewApproved.value = false;
+    previewGate.value = 'preview blocked (no render to judge)';
+    emit('preview-verdict', { pass: false, reason: 'no-render' });
+    return;
+  }
+  const result = await gatePreview({
+    lane: 'nsfw',
+    image: props.previewImage,
+    judge: props.previewJudge,
+    prompt: `Locker preview for ${store.doc.characterName}`,
+  });
+  if (token !== gateToken) return;
+  previewApproved.value = result.pass;
+  previewGate.value = result.pass
+    ? `judge cleared the preview (${result.reason})`
+    : `preview blocked (${result.reason})`;
+  emit('preview-verdict', result);
 }
 
 function wear(id: string) {
   Object.assign(store, wearItem(store, 'user', id));
-  saveToDisk();
-  void runPreviewGate();
+  void saveToDisk();
+  emitWorn();
 }
 
 function unwear(slot: LockerSlot) {
   Object.assign(store, unwearSlot(store, 'user', slot));
-  saveToDisk();
+  void saveToDisk();
+  emitWorn();
 }
 
 function archive(id: string) {
   Object.assign(store, archiveItem(store, 'user', id));
-  saveToDisk();
+  void saveToDisk();
+  emitWorn();
 }
 
 function saveOutfitNow() {
@@ -131,12 +184,13 @@ function saveOutfitNow() {
   }
   Object.assign(store, saveOutfit(store, 'user', name, Object.values(store.doc.worn)));
   outfitName.value = '';
-  saveToDisk();
+  void saveToDisk();
 }
 
 function wearOutfitNow(id: string) {
   Object.assign(store, wearOutfit(store, 'user', id));
-  saveToDisk();
+  void saveToDisk();
+  emitWorn();
 }
 
 function addToteNow() {
@@ -147,33 +201,47 @@ function addToteNow() {
   }
   Object.assign(store, addTote(store, 'user', name));
   toteName.value = '';
-  saveToDisk();
+  void saveToDisk();
 }
 
 function moveToToteNow(itemId: string, toteId: string) {
   Object.assign(store, moveToTote(store, 'user', itemId, toteId));
-  saveToDisk();
+  void saveToDisk();
+  emitWorn();
 }
 
 function setScheduleNow() {
   const schedule = store.doc.schedules[activeSchedule.value];
   const outfitId = schedule?.outfitId ?? null;
   Object.assign(store, setSchedule(store, 'user', activeSchedule.value, outfitId));
-  saveToDisk();
+  void saveToDisk();
 }
 
 function toggleSchedule() {
   store.doc.schedules[activeSchedule.value].enabled = !store.doc.schedules[activeSchedule.value].enabled;
-  saveToDisk();
+  void saveToDisk();
 }
 
-watch(() => props.characterName, (next) => {
-  if (next && next !== store.doc.characterName) {
-    store.doc.characterName = next;
-  }
+function emitWorn() {
+  emit('worn-change', {
+    worn: { ...store.doc.worn } as Record<LockerSlot, string>,
+    items: { ...store.doc.items },
+  });
+}
+
+watch(() => props.characterName, async (next) => {
+  if (!next) return;
+  store.doc.characterName = next;
+  await loadFromDisk();
 });
 
-loadFromDisk();
+// A new render means a new verdict. The adult lane shows nothing until then.
+watch(() => props.previewImage, () => { void runPreviewGate(); });
+
+// Entering the adult lane needs a fresh verdict even if the render is the same.
+watch(() => props.lane, () => { void runPreviewGate(); });
+
+void loadFromDisk();
 </script>
 
 <template>
@@ -188,12 +256,13 @@ loadFromDisk();
     <div class="locker-body">
       <aside class="locker-stage" aria-label="Avatar preview">
         <div class="locker-stage-frame">
-          <div class="locker-stage-figure">
+          <div v-if="previewApproved" class="locker-stage-figure">
             <div class="locker-figure-head" :style="{ background: (wornSlots.head as LockerItem | null)?.primaryColor ?? '#9fd8ef' }" />
             <div class="locker-figure-body" :style="{ background: (wornSlots.torso as LockerItem | null)?.primaryColor ?? '#f2ead8' }" />
             <div class="locker-figure-legs" :style="{ background: (wornSlots.legs as LockerItem | null)?.primaryColor ?? '#2a2e3a' }" />
             <div class="locker-figure-feet" :style="{ background: (wornSlots.feet as LockerItem | null)?.primaryColor ?? '#1c1f26' }" />
           </div>
+          <p v-else class="locker-stage-blocked">Preview held until the local judge clears it.</p>
         </div>
         <p class="locker-stage-note">Preview colors are ours. {{ previewGate }}</p>
       </aside>
@@ -259,7 +328,7 @@ loadFromDisk();
 
     <footer class="locker-footer">
       <span>{{ statusLine() }}</span>
-      <span>Stored on this machine only. Every change recorded. Nothing deleted.</span>
+      <span>{{ storagePath || 'Stored on this machine only. Every change recorded. Nothing deleted.' }}</span>
     </footer>
   </section>
 </template>
@@ -275,6 +344,7 @@ loadFromDisk();
 .locker-stage { width: 34%; min-width: 180px; }
 .locker-stage-frame { border: 2px solid #5b6b7d; border-radius: 0.5rem; background: #e7c98f; padding: 0.75rem; min-height: 220px; display: flex; align-items: center; justify-content: center; }
 .locker-stage-figure { display: flex; flex-direction: column; align-items: center; gap: 0.2rem; }
+.locker-stage-blocked { margin: 0; color: #7a4b8f; font-size: 0.8rem; text-align: center; }
 .locker-figure-head { width: 3rem; height: 3rem; border-radius: 50%; }
 .locker-figure-body { width: 4.5rem; height: 4.5rem; border-radius: 0.6rem 0.6rem 0 0; }
 .locker-figure-legs { width: 4.5rem; height: 2.6rem; }

@@ -5,6 +5,7 @@ export interface TrollyDataPaths {
   vaultDir: string;
   studioDir: string;
   worldDir: string;
+  lockerDir: string;
 }
 
 export function resolveTrollyDataPaths(
@@ -17,5 +18,6 @@ export function resolveTrollyDataPaths(
     vaultDir: path.resolve(env.TROLLY_VAULT_DIR || path.join(dataDir, 'vault')),
     studioDir: path.resolve(env.TROLLY_STUDIO_DIR || path.join(dataDir, 'studio')),
     worldDir: path.resolve(env.TROLLY_WORLD_DIR || path.join(dataDir, 'worlds')),
+    lockerDir: path.resolve(env.TROLLY_LOCKER_DIR || path.join(dataDir, 'locker')),
   };
 }

@@ -11,6 +11,8 @@ import { AfterDarkSafetyInspector } from './after-dark-safety.ts';
 import { HermesSafetyAlerter } from './safety-alert.ts';
 import { JevTaskRouter } from './task-router.ts';
 import { StudioStore } from './studio.ts';
+import { LockerFileStore } from './locker-store.ts';
+import { registerLockerIpc } from './locker-ipc.ts';
 import { HermesReviewer } from './hermes-review.ts';
 import { SpeechClient } from './speech.ts';
 import { MindStore } from './mind.ts';
@@ -67,16 +69,18 @@ const agents = new AgentRegistry(DATA_DIR);
 const workspace = new WorkspaceStore(DATA_DIR);
 const router = new JevTaskRouter('http://127.0.0.1:11434', process.env.TROLLY_PANDA_URL || 'http://127.0.0.1:48710');
 const comfy = new ComfyClient('http://127.0.0.1:8188', DATA_DIR);
+// One local vision inspector for every judged render in the app.
+const safetyInspector = new AfterDarkSafetyInspector(
+  'http://127.0.0.1:11434',
+  process.env.TROLLY_SAFETY_VISION_MODEL || 'robit/ornith-1.5-obliterated:9b',
+  DATA_DIR,
+  // Text-only alerts to Josh through Hermes' own messaging channel.
+  new HermesSafetyAlerter(process.env.TROLLY_HERMES_BIN || 'hermes', process.env.TROLLY_SAFETY_ALERT_TARGET || 'telegram'),
+);
 const afterDark = new AfterDarkClient(
   'http://127.0.0.1:8188',
   resolveAfterDarkOutputDir(process.env, DATA_DIR, APP_ROOT),
-  new AfterDarkSafetyInspector(
-    'http://127.0.0.1:11434',
-    process.env.TROLLY_SAFETY_VISION_MODEL || 'robit/ornith-1.5-obliterated:9b',
-    DATA_DIR,
-    // Text-only alerts to Josh through Hermes' own messaging channel.
-    new HermesSafetyAlerter(process.env.TROLLY_HERMES_BIN || 'hermes', process.env.TROLLY_SAFETY_ALERT_TARGET || 'telegram'),
-  ),
+  safetyInspector,
 );
 const speech = new SpeechClient(DATA_DIR, (status) => {
   mainWindow?.webContents.send('trolly:speech:status', status);
@@ -86,6 +90,8 @@ const contentMode = new SessionMode();
 contentMode.restore(mind.readPreferences());
 const studio = new StudioStore(DATA_PATHS.studioDir, { sourceRoot: APP_ROOT });
 const worlds = new WorldStore(DATA_PATHS.worldDir, { sourceRoot: APP_ROOT });
+// The Locker lives on this machine, outside the source tree, one file per character.
+const locker = new LockerFileStore(DATA_PATHS.lockerDir, { sourceRoot: APP_ROOT });
 // The cloud gateway lives on the LAN. Credentials come from the gateway's
 // own service; the key is read from the environment and never stored.
 const CLOUD_MEDIA_URL = process.env.TROLLY_CLOUD_MEDIA_URL || 'http://192.168.0.15:20128/v1';
@@ -643,6 +649,7 @@ function registerIpc() {
   ipcMain.handle('trolly:studio:scene:save', async (_e, payload) => studio.saveScene(payload));
   ipcMain.handle('trolly:studio:asset:upload', async (_e, payload) => studio.uploadAsset(payload));
   ipcMain.handle('trolly:studio:asset:read', async (_e, filePath: string) => studio.readAsset(filePath));
+  registerLockerIpc(ipcMain, locker, safetyInspector);
   ipcMain.handle('trolly:hermes:status', async () => hermes.status());
   ipcMain.handle('trolly:hermes:review', async (_e, packet) => hermes.review(packet));
 }
