@@ -1,15 +1,21 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 
 import AvatarStage from '../components/AvatarStage.vue';
+import LockerPanel from '../components/LockerPanel.vue';
 import SafeMedia from '../components/SafeMedia.vue';
 import { appMode } from '../lib/mode';
 import type { GarmentCategory, StudioActor, StudioDoc, StudioGarment, StudioScene } from '../lib/studio-types.js';
 import { WARDROBE_CATALOG } from '../lib/wardrobe-catalog.js';
+import { lockerGarments } from '../lib/locker-avatar';
+import { bytesToBase64, dataUrlToBytes } from '../lib/locker-bytes';
+import type { LockerItem, LockerSlot } from '../lib/locker.js';
+import type { PreviewJudge } from '../lib/locker-preview-gate';
 
-type Tab = 'wardrobe' | 'actors' | 'scenes';
+type Tab = 'wardrobe' | 'locker' | 'actors' | 'scenes';
 const tabs: { id: Tab; label: string }[] = [
   { id: 'wardrobe', label: 'Wardrobe' },
+  { id: 'locker', label: 'Locker' },
   { id: 'actors', label: 'Actors / Actress' },
   { id: 'scenes', label: 'Stage / Scene' },
 ];
@@ -28,6 +34,104 @@ const error = ref('');
 const status = ref('');
 const hermesBusy = ref(false);
 const hermesReview = ref('');
+
+/* ------------------------------------------------------------------ */
+/* The Locker: our own wardrobe, stored on this machine only.          */
+/* ------------------------------------------------------------------ */
+
+const lockerWorn = ref<Record<LockerSlot, string>>({} as Record<LockerSlot, string>);
+const lockerItems = ref<Record<string, LockerItem>>({});
+const lockerPreviewImage = ref<Uint8Array | null>(null);
+const lockerPreviewStatus = ref('The Locker preview is judged locally before it is shown.');
+const lockerApproved = ref(false);
+const lockerBusy = ref(false);
+/** The look the judge cleared. A refused look falls back to this one. */
+let lockerApprovedGarments: ReturnType<typeof lockerGarments> = [];
+
+/** The lane decides whether a preview needs the local vision judge. */
+const lockerLane = computed<'sfw' | 'nsfw'>(() => (appMode.adult ? 'nsfw' : 'sfw'));
+
+/** The judge runs in Electron main, where the real inspector lives. */
+const lockerPreviewJudge: PreviewJudge = async (image, context) => {
+  const result = await window.trolly.locker.judgePreview({
+    imageBase64: bytesToBase64(image),
+    prompt: context?.prompt,
+  });
+  if (!result.pass) throw new Error(result.reason);
+};
+
+/** One wardrobe file per character. The actor id keeps the file stable. */
+const lockerCharacter = computed(() => actor.value?.name || 'Avatar');
+const lockerFile = computed(() => actor.value?.id || '');
+
+function applyLockerGarments(garments: ReturnType<typeof lockerGarments>) {
+  if (!avatar.value?.hasModel()) return;
+  avatar.value.clearGarments();
+  for (const garment of garments) {
+    avatar.value.applyGarment({
+      id: garment.id,
+      name: garment.name,
+      category: garment.category,
+      color: garment.color,
+      scale: garment.scale,
+    });
+  }
+}
+
+function applyLockerLook() {
+  applyLockerGarments(lockerGarments(lockerWorn.value, lockerItems.value));
+}
+
+/**
+ * Render the current look and hand the bytes to the panel, which judges
+ * them with the local inspector before anything is shown.
+ */
+async function captureLockerPreview() {
+  if (lockerLane.value !== 'nsfw') {
+    lockerApproved.value = true;
+    lockerPreviewStatus.value = 'Clean lane: no visual judge required.';
+    return;
+  }
+  if (!avatar.value?.hasModel()) {
+    lockerApproved.value = false;
+    lockerPreviewStatus.value = 'Load an avatar to preview this look.';
+    return;
+  }
+  lockerBusy.value = true;
+  try {
+    const shot = avatar.value.snapshot();
+    const bytes = shot ? dataUrlToBytes(shot) : null;
+    lockerPreviewImage.value = bytes;
+    if (!bytes) {
+      lockerApproved.value = false;
+      lockerPreviewStatus.value = 'The preview could not be rendered.';
+    }
+  } finally {
+    lockerBusy.value = false;
+  }
+}
+
+function onLockerWorn(payload: { worn: Record<LockerSlot, string>; items: Record<string, LockerItem> }) {
+  lockerWorn.value = payload.worn;
+  lockerItems.value = payload.items;
+  // The candidate is worn so it can be rendered and judged. If the judge
+  // refuses it, the avatar falls back to the last look that was cleared.
+  applyLockerLook();
+  void captureLockerPreview();
+}
+
+function onLockerVerdict(payload: { pass: boolean; reason: string }) {
+  lockerApproved.value = payload.pass;
+  lockerPreviewStatus.value = payload.pass
+    ? `Judge cleared the preview (${payload.reason}).`
+    : `Preview blocked (${payload.reason}).`;
+  if (payload.pass) {
+    lockerApprovedGarments = lockerGarments(lockerWorn.value, lockerItems.value);
+    return;
+  }
+  // Fail closed: a refused look never stays on the avatar.
+  applyLockerGarments(lockerApprovedGarments);
+}
 
 async function reviewWithHermes() {
   hermesBusy.value = true;
@@ -318,6 +422,20 @@ onMounted(async () => {
     error.value = String(reason?.message ?? reason);
   }
 });
+
+/**
+ * The Wardrobe tab and the Locker tab are two views of the same avatar.
+ * Switching between them swaps the outfit so the parametric garments and
+ * the Locker garments never fight over the same body.
+ */
+watch(tab, (next) => {
+  if (next === 'locker') {
+    applyLockerLook();
+    void captureLockerPreview();
+    return;
+  }
+  applyLook();
+});
 </script>
 
 <template>
@@ -334,9 +452,24 @@ onMounted(async () => {
     <p v-if="error" class="studio-error" role="alert">{{ error }}</p>
     <p v-if="hermesReview" class="hermes-review"><strong>Hermes · sanitized review</strong>{{ hermesReview }}</p>
 
-    <div class="studio-grid">
+    <div class="studio-grid" :class="{ 'studio-grid--locker': tab === 'locker' }">
       <aside class="studio-panel studio-library">
-        <template v-if="tab === 'wardrobe'">
+        <template v-if="tab === 'locker'">
+          <div class="panel-title"><h3>The Locker</h3><span>{{ lockerCharacter }}</span></div>
+          <p class="studio-note">Our own wardrobe. One local file per character, kept outside the app folder. Every change is written to a hash-chained ledger; nothing is ever deleted.</p>
+          <p class="studio-note">{{ lockerPreviewStatus }}</p>
+          <LockerPanel
+            :character-name="lockerCharacter"
+            :lane="lockerLane"
+            :storage-path="lockerFile"
+            :preview-judge="lockerPreviewJudge"
+            :preview-image="lockerPreviewImage"
+            @worn-change="onLockerWorn"
+            @preview-verdict="onLockerVerdict"
+          />
+        </template>
+
+        <template v-else-if="tab === 'wardrobe'">
           <div class="panel-title"><h3>Clothing type: {{ category === 'all' ? 'All' : category }}</h3><span>Page {{ Math.min(page, pageCount) }} of {{ pageCount }}</span></div>
           <label class="studio-upload">Upload clothing artwork<input type="file" accept="image/png,image/jpeg" hidden @change="uploadArtwork" /></label>
           <p class="studio-note">A small modern closet. Shop links open a public search. No affiliate code is attached yet.</p>
@@ -389,7 +522,16 @@ onMounted(async () => {
       </main>
 
       <aside class="studio-panel studio-properties">
-        <template v-if="tab === 'wardrobe'">
+        <template v-if="tab === 'locker'">
+          <div class="panel-title"><h3>On the avatar</h3><span>{{ lockerCharacter }}</span></div>
+          <p class="studio-note">{{ lockerPreviewStatus }}</p>
+          <p class="studio-note" v-if="lockerApproved">The judge cleared this look, so the avatar is wearing it.</p>
+          <p class="studio-note" v-else>The look stays off the avatar until the local judge clears it.</p>
+          <p class="studio-note">Every piece is one of our own two-color designs. The colors are ours.</p>
+          <p class="studio-note">Worn pieces map onto the existing parametric garments, so the avatar is dressed by the same bone-fitted engine as the Wardrobe.</p>
+        </template>
+
+        <template v-else-if="tab === 'wardrobe'">
           <div class="panel-title"><h3>Dressing Room</h3><span v-if="actor">{{ actor.name }}</span></div>
           <label class="studio-field">Piece name<input v-model="garmentForm.name" /></label>
           <label class="studio-field">Type<select v-model="garmentForm.category"><option value="hat">Hat</option><option value="top">Top</option><option value="dress">Dress</option><option value="bikini">Bikini</option><option value="underwear">Underwear</option><option value="shoes">Shoes</option></select></label>
@@ -440,6 +582,8 @@ onMounted(async () => {
 .hermes-review strong { display: block; margin-bottom: 5px; color: var(--accent); }
 .studio-error { padding: 9px 12px; background: #381b18; color: #ffc0b9; border: 1px solid #7d3028; border-radius: 8px; }
 .studio-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 236px minmax(360px, 1fr) 276px; gap: 14px; }
+/* The Locker needs room for its closet, so it takes the wide first column. */
+.studio-grid--locker { grid-template-columns: minmax(420px, 1fr) minmax(320px, 460px) 276px; }
 .studio-panel { min-height: 0; overflow-y: auto; padding: 14px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: 10px; }
 .studio-preview { position: relative; min-width: 0; min-height: 0; }
 .studio-preview.busy { opacity: .75; }

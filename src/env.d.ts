@@ -2,6 +2,7 @@
 import type { NewActor, NewGarment, NewScene, StudioDoc } from './lib/studio-types.js';
 import type { AgentProfile } from './lib/agency-roster.js';
 import type { HarnessId } from './lib/harness.js';
+import type { LockerStore } from './lib/locker.js';
 export type { WorldAsset, WorldDoc } from './lib/worlds.js';
 
 export interface McpTool {
@@ -247,6 +248,14 @@ export interface TrollyBridge {
     saveScene(payload: NewScene): Promise<StudioDoc['scenes'][number]>;
     uploadAsset(payload: { name: string; dataBase64: string; kind: 'image' | 'model' }): Promise<{ path: string; url: string; name: string }>;
     readAsset(filePath: string): Promise<{ name: string; dataBase64: string }>;
+  };
+  locker: {
+    /** Read one character's wardrobe from the local data directory. */
+    read(characterName: string, fileName?: string): Promise<{ path: string; store: LockerStore | null; error?: string }>;
+    /** Write one character's wardrobe. The ledger is verified before the write. */
+    write(characterName: string, store: LockerStore, fileName?: string): Promise<{ path: string; bytes: number }>;
+    /** Judge a preview render with the local safety inspector. */
+    judgePreview(payload: { imageBase64: string; prompt?: string }): Promise<{ pass: boolean; reason: string }>;
   };
   media: {
     backends(): Promise<{
