@@ -1,4 +1,28 @@
-import { app, BrowserView, BrowserWindow, globalShortcut, ipcMain, shell, Tray, Menu, nativeImage } from 'electron';
+// Electron's exports are CommonJS. In an ESM main file the 'electron'
+// module can resolve to the npm package shim (which exports a path string)
+// instead of Electron's built-in module, so named and default imports are
+// both unreliable. createRequire gets the real module the same way every
+// CommonJS Electron app does. The types come from the type-only import.
+import { createRequire } from 'node:module';
+import type {
+  BrowserWindow as BrowserWindowInstance,
+  Tray as TrayInstance,
+  WebContentsView as WebContentsViewInstance,
+} from 'electron';
+
+const electron = createRequire(import.meta.url)('electron') as typeof import('electron');
+
+const {
+  app,
+  BrowserWindow,
+  WebContentsView,
+  globalShortcut,
+  ipcMain,
+  shell,
+  Tray,
+  Menu,
+  nativeImage,
+} = electron;
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -59,8 +83,8 @@ const DATA_PATHS = resolveTrollyDataPaths(app.getPath('userData'), process.env);
 const DATA_DIR = DATA_PATHS.dataDir;
 const vault = new MediaVault(DATA_PATHS.vaultDir, APP_ROOT);
 
-let mainWindow: BrowserWindow | null = null;
-let tray: Tray | null = null;
+let mainWindow: BrowserWindowInstance | null = null;
+let tray: TrayInstance | null = null;
 let supervisor: McpSupervisor | null = null;
 
 const ollama = new OllamaClient('http://127.0.0.1:11434');
@@ -115,19 +139,18 @@ function publishMode(state: SessionModeSnapshot = contentMode.snapshot()): void 
 
 /** Opaque native cover: up before any renderer work, down only after the
  * renderer acknowledges the safe presentation is on screen. */
-let cleanShield: BrowserView | null = null;
-let glanceCover: BrowserView | null = null;
+let cleanShield: WebContentsViewInstance | null = null;
+let glanceCover: WebContentsViewInstance | null = null;
 let lastCleanAt = 0;
 
 function showCleanShield(): void {
   if (!mainWindow || cleanShield) return;
-  cleanShield = new BrowserView({
+  cleanShield = new WebContentsView({
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
-  mainWindow.addBrowserView(cleanShield);
+  mainWindow.contentView.addChildView(cleanShield);
   const [width, height] = mainWindow.getContentSize();
   cleanShield.setBounds({ x: 0, y: 0, width, height });
-  cleanShield.setAutoResize({ width: true, height: true });
   cleanShield.setBackgroundColor('#15120f');
   const html = `<!doctype html><html><body style="margin:0;background:#15120f;color:#ffd21a;font:600 16px system-ui;display:flex;align-items:center;justify-content:center;height:100vh;user-select:none"><div style="text-align:center"><div style="font-size:22px;margin-bottom:8px">Clean protection</div><div style="font-weight:400;font-size:13px;color:#c1b6a6">Visuals are secured. The workspace returns in a moment.</div></div></body></html>`;
   void cleanShield.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
@@ -136,7 +159,7 @@ function showCleanShield(): void {
 function hideCleanShield(): void {
   if (!mainWindow || !cleanShield) return;
   try {
-    mainWindow.removeBrowserView(cleanShield);
+    mainWindow.contentView.removeChildView(cleanShield);
     cleanShield.webContents.close();
   } catch { /* window may already be gone */ }
   cleanShield = null;
@@ -145,13 +168,12 @@ function hideCleanShield(): void {
 function showGlance(): void {
   if (!mainWindow) return;
   if (!glanceCover) {
-    glanceCover = new BrowserView({
+    glanceCover = new WebContentsView({
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
-    mainWindow.addBrowserView(glanceCover);
+    mainWindow.contentView.addChildView(glanceCover);
     const [width, height] = mainWindow.getContentSize();
     glanceCover.setBounds({ x: 0, y: 0, width, height });
-    glanceCover.setAutoResize({ width: true, height: true });
     glanceCover.setBackgroundColor('#111111');
     glanceCover.webContents.on('before-input-event', (_event, input) => {
       if (input.type === 'keyDown' && (input.key === 'Escape' || (input.control && input.alt && input.key.toLowerCase() === 'g'))) {
@@ -166,7 +188,7 @@ function showGlance(): void {
 function hideGlance(): void {
   if (!mainWindow || !glanceCover) return;
   try {
-    mainWindow.removeBrowserView(glanceCover);
+    mainWindow.contentView.removeChildView(glanceCover);
     glanceCover.webContents.close();
   } catch { /* window may already be gone */ }
   glanceCover = null;
@@ -349,6 +371,19 @@ function createWindow() {
     mainWindow?.show();
     mainWindow?.focus();
   });
+
+  // WebContentsView has no auto-resize (Electron 38 replaced BrowserView),
+  // so the covers are re-bounded whenever the window changes size.
+  const refitCovers = () => {
+    if (!mainWindow) return;
+    const [width, height] = mainWindow.getContentSize();
+    for (const cover of [cleanShield, glanceCover]) {
+      if (cover) cover.setBounds({ x: 0, y: 0, width, height });
+    }
+  };
+  mainWindow.on('resize', refitCovers);
+  mainWindow.on('maximize', refitCovers);
+  mainWindow.on('unmaximize', refitCovers);
 
   mainWindow.webContents.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
     if (isMainFrame) cleanNow();
