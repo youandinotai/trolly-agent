@@ -46,8 +46,8 @@ test('a crashing judge fails closed too', async () => {
 });
 
 test('inspector adapter converts assertSafe into a gate judge', async () => {
-  let seen: Buffer | undefined;
-  const inspector = { assertSafe: async (buf: Buffer) => { seen = buf; } };
+  let seen;
+  const inspector = { assertSafe: async (buf) => { seen = buf; } };
   const judge = judgeFromInspector(inspector);
   await judge(image);
   assert.equal(seen, image);
