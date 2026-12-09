@@ -2,7 +2,7 @@
 
 Follow `AGENTS.md`. This file exists so Claude loads the same rules.
 
-- Repo: `youandinotai/trolly-agent` only. Never Trollz1004.
+- Repo: `youandinotai/trolly-agent` only. Never the mission account's repos.
 - No healthcare specialist. Adult mode, After Dark, MCP connections/tool calls, and Vault access require a self-reported 21+ age check; it is not identity verification. No minors or gore; blood and gore stay in the negative.
 - The floating avatar is the Hermes hatch pet on the right. A click runs Clean. No corner chip.
 - Stage holds every send in the Director panel until Run. Stop makes no model call. Image, video, and edit jobs stay in chat on `artokun/gemma4-comfyui-mcp:e2b` only. Comfy is the disconnected `comfyui-mcp` template. After Connect and Run, one tool round may call it.
@@ -30,4 +30,4 @@ Follow `AGENTS.md`. This file exists so Claude loads the same rules.
 - If you change behavior, update `AGENTS.md`, this file, and `GEMINI.md` before the commit.
 - Do not commit password probes, `.env`, or `graphify-out/`.
 
-- **Lane boundary is enforced by git, not by convention.** This repo carries a pre-push hook (`scripts/hook-pre-push-lane.sh`) that refuses a push whose target remote is owned by the other lane. Install it with `git config --local lane.identity nsfw` and `cp scripts/hook-pre-push-lane.sh .git/hooks/pre-push`. The lane credential helper lives at `C:/git-helpers/gh-lane.sh` and is set repo-local by `C:/git-helpers/lane-init.sh`, which also installs the hook. Run `lane-init.sh` right after cloning, before the first push.
+- **Lane boundary is enforced by git, not by convention.** This repo carries a pre-push hook (`scripts/hook-pre-push-lane.sh`) that refuses a push whose target remote is owned by any account other than this lane's own (resolved from `git config --local lane.ownAccount`, then `credential.https://github.com.username`, then the default `youandinotai`). Install it with `git config --local lane.identity nsfw` and `cp scripts/hook-pre-push-lane.sh .git/hooks/pre-push`. The lane credential helper lives at `C:/git-helpers/gh-lane.sh` and is set repo-local by `C:/git-helpers/lane-init.sh`, which also installs the hook. Run `lane-init.sh` right after cloning, before the first push.
