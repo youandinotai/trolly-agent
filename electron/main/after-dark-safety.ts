@@ -26,17 +26,23 @@ export class AfterDarkSafetyInspector {
 
   /**
    * Inspect a render. A flagged image is NOT deleted and NOT shown: it is
-   * locked in the quarantine folder, logged, and Josh is alerted in text.
+   * locked in the quarantine folder, logged, and the operator is alerted in
+   * text.
    *
    * The caller never receives the image back, so a flagged render cannot leak
    * to a user, an agent, or any platform.
+   *
+   * Returns the inspector's own verdict so the caller can record the judge's
+   * words as evidence. Existing callers that ignore the return value are
+   * unaffected.
    */
   async assertSafe(
     image: Buffer,
     context: { prompt?: string; userAccount?: string; logLines?: string[] } = {},
-  ): Promise<void> {
+  ): Promise<{ safe: boolean; reason: string }> {
     let answer = '';
     let reason = 'flagged by the local safety inspection';
+    let verdict: { safe: boolean; reason: string } = { safe: false, reason };
     try {
       const response = await fetch(`${this.baseUrl}/api/chat`, {
         method: 'POST',
@@ -70,7 +76,7 @@ export class AfterDarkSafetyInspector {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       answer = data?.message?.content ?? '';
-      const verdict = parseAfterDarkSafetyVerdict(answer);
+      verdict = parseAfterDarkSafetyVerdict(answer);
       if (!verdict.safe) {
         reason = verdict.reason || reason;
         throw new Error('BLOCKED: Local safety inspection rejected the render.');
@@ -78,15 +84,16 @@ export class AfterDarkSafetyInspector {
     } catch (error: any) {
       const message = String(error?.message ?? error);
       if (message.startsWith('BLOCKED:')) {
-        // The render is flagged. Lock it, log it, alert Josh - text only.
+        // The render is flagged. Lock it, log it, alert the operator - text only.
         await this.quarantine(image, reason, context);
         throw new Error(
           'BLOCKED: The local safety inspection flagged this render. It was moved to the locked evidence '
-          + 'folder, logged, and Josh was alerted by text. Nothing was shown, shared, or deleted.',
+          + 'folder, logged, and the operator was alerted by text. Nothing was shown, shared, or deleted.',
         );
       }
       throw new Error(`Local safety inspection was unavailable or uncertain; the render was discarded without saving. ${message}`);
     }
+    return verdict;
   }
 
   /** Lock the flagged image, write the log line, and raise the text-only alert. */
