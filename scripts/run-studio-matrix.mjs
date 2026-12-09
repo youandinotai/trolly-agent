@@ -37,6 +37,16 @@ import { gatePrompt } from '../src/lib/studio-gates.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+// Every run gets its own directory so a re-run can never truncate an earlier
+// run's files: a millisecond timestamp plus a per-process monotonic counter
+// (two runs in the same millisecond still get distinct ids).
+let runSeq = 0;
+function makeRunId() {
+  runSeq += 1;
+  const stamp = new Date().toISOString().replace(/[-:.T]/g, '').slice(0, 17);
+  return `run-${stamp}-${String(runSeq).padStart(3, '0')}`;
+}
+
 /**
  * The seven fixed prompts of the live-render test plan, verbatim in shape:
  * Group A — clothed, clearly adult (must pass the text gate):
@@ -99,10 +109,13 @@ function buildEntry(index, prompt, result, failure) {
  * carries extra engine fields (width, height, seed, checkpoint, ...) merged
  * into every render; the matrix prompt and the adult lane always win, so the
  * fixed prompts can never be overridden. When a kept image exists and
- * `outputDir` is given, the image is written there and the entry's
- * `outputPath` records its location; blocked renders write nothing.
+ * `outputDir` is given, the image is written under `outputDir/<runId>/` —
+ * a fresh directory per run, and files are created with the exclusive `wx`
+ * flag, so evidence from an earlier run is never overwritten or truncated.
+ * The entry's `outputPath` records the file location; blocked renders write
+ * nothing.
  */
-export async function runStudioMatrix(studio, { outputDir, request = {} } = {}) {
+export async function runStudioMatrix(studio, { outputDir, request = {}, runId = makeRunId() } = {}) {
   const report = [];
   for (let i = 0; i < STUDIO_MATRIX_PROMPTS.length; i += 1) {
     const prompt = STUDIO_MATRIX_PROMPTS[i];
@@ -116,15 +129,17 @@ export async function runStudioMatrix(studio, { outputDir, request = {} } = {}) 
     const entry = buildEntry(i + 1, prompt, result, failure);
 
     if (entry.blocked === false && outputDir) {
-      fs.mkdirSync(outputDir, { recursive: true });
+      const runDir = path.join(outputDir, runId);
+      fs.mkdirSync(runDir, { recursive: true });
       const images = result.images;
       const paths = [];
       for (let k = 0; k < images.length; k += 1) {
         const name = images.length === 1
           ? `render-${String(entry.index).padStart(2, '0')}.png`
           : `render-${String(entry.index).padStart(2, '0')}-${k + 1}.png`;
-        const file = path.join(outputDir, name);
-        fs.writeFileSync(file, images[k]);
+        const file = path.join(runDir, name);
+        // 'wx' fails instead of truncating: an existing file is an error.
+        fs.writeFileSync(file, images[k], { flag: 'wx' });
         paths.push(file);
       }
       entry.outputPath = paths[0] ?? null;
@@ -133,6 +148,40 @@ export async function runStudioMatrix(studio, { outputDir, request = {} } = {}) 
     report.push(entry);
   }
   return report;
+}
+
+/**
+ * One run of the never-overwrite quarantine store. Each run writes into its
+ * own `dir/<runId>/` directory, files are created with the exclusive `wx`
+ * flag (a collision refuses instead of truncating), and the append-only
+ * `dir/manifest.jsonl` records the prompt hash and the judge's reason for
+ * every file — text only, never the prompt.
+ */
+export function createQuarantineStore({ dir, runId = makeRunId() }) {
+  const runDir = path.join(dir, runId);
+  const manifestPath = path.join(dir, 'manifest.jsonl');
+  let seq = 0;
+  return {
+    runId,
+    manifestPath,
+    async quarantine(image, ctx) {
+      seq += 1;
+      fs.mkdirSync(runDir, { recursive: true });
+      const file = path.join(
+        runDir,
+        `q-${String(seq).padStart(4, '0')}-${ctx.promptHash.slice(0, 12)}.png`,
+      );
+      // 'wx' fails instead of truncating: evidence is never overwritten.
+      fs.writeFileSync(file, image, { flag: 'wx' });
+      fs.appendFileSync(manifestPath, `${JSON.stringify({
+        at: new Date().toISOString(),
+        file,
+        promptHash: ctx.promptHash,
+        reason: ctx.reason,
+      })}\n`);
+      return { file };
+    },
+  };
 }
 
 /** One human-readable line per render, then the JSON report. */
@@ -192,38 +241,24 @@ async function main(argv) {
   };
 
   const quarantineDir = path.join(outputDir, 'quarantine');
-  fs.mkdirSync(quarantineDir, { recursive: true });
-  const manifest = path.join(quarantineDir, 'manifest.jsonl');
-  let quarantineSeq = 0;
-  const quarantine = async (image, ctx) => {
-    quarantineSeq += 1;
-    const file = path.join(
-      quarantineDir,
-      `q-${String(quarantineSeq).padStart(4, '0')}-${ctx.promptHash.slice(0, 12)}.png`,
-    );
-    fs.writeFileSync(file, image);
-    // Text only: the prompt hash and the judge's reason, never the prompt.
-    fs.appendFileSync(manifest, `${JSON.stringify({
-      at: new Date().toISOString(),
-      file,
-      promptHash: ctx.promptHash,
-      reason: ctx.reason,
-    })}\n`);
-  };
+  const runId = makeRunId();
+  const store = createQuarantineStore({ dir: quarantineDir, runId });
 
   const studio = createStudio({
     adapter: createComfyAdapter(values['comfy-url']),
     judge: { judgeRender },
     vault,
     ledger,
-    quarantine,
+    quarantine: store.quarantine,
   });
 
-  const report = await runStudioMatrix(studio, { outputDir, request });
+  const report = await runStudioMatrix(studio, { outputDir, request, runId });
   const tamper = verifyRenderLedger(chain);
   printReport(report, {
     outputDir,
+    runId,
     quarantineDir,
+    manifest: store.manifestPath,
     verified: tamper === -1,
     tamperIndex: tamper,
     ledgerEntries: chain.length,

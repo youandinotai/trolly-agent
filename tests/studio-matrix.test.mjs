@@ -11,6 +11,7 @@ import path from 'node:path';
 import {
   STUDIO_MATRIX_PROMPTS,
   runStudioMatrix,
+  createQuarantineStore,
 } from '../scripts/run-studio-matrix.mjs';
 import { gatePrompt } from '../src/lib/studio-gates.ts';
 import { createStudio, createStudioVault } from '../src/lib/studio-core.ts';
@@ -19,6 +20,7 @@ import {
   appendRender,
   verifyRenderLedger,
   archiveRender,
+  sha256,
 } from '../src/lib/studio-ledger.ts';
 
 // --- The matrix is the spec's seven prompts --------------------------------
@@ -241,8 +243,86 @@ test('a passing render writes its image to the output dir and records the path',
       assert.deepEqual(fs.readFileSync(entry.outputPath), image);
       assert.ok(entry.outputPath.startsWith(dir), 'output stays inside the given dir');
     }
-    // One file per render — the report is the only inventory.
-    assert.equal(fs.readdirSync(dir).length, 7);
+    // One run directory holding one file per render — the report is the only inventory.
+    const runs = fs.readdirSync(dir);
+    assert.equal(runs.length, 1);
+    assert.equal(fs.readdirSync(path.join(dir, runs[0])).length, 7);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// --- Never overwrite evidence ----------------------------------------------
+
+test('a second run writes into a fresh run directory and never overwrites the first run\'s files', async () => {
+  const firstImage = Buffer.from('first-run-image');
+  const secondImage = Buffer.from('second-run-image');
+  let run = 0;
+  const fakeStudio = {
+    async generate() {
+      return {
+        blocked: false,
+        reason: null,
+        lane: 'nsfw',
+        gate: { pass: true, reason: 'ok' },
+        verdicts: [{ pass: true, reason: 'ok' }],
+        quarantineCount: 0,
+        images: [run === 0 ? firstImage : secondImage],
+        entry: null,
+      };
+    },
+  };
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-matrix-'));
+  try {
+    run = 0;
+    const first = await runStudioMatrix(fakeStudio, { outputDir: dir });
+    run = 1;
+    const second = await runStudioMatrix(fakeStudio, { outputDir: dir });
+
+    assert.equal(first.length, 7);
+    assert.equal(second.length, 7);
+    for (let i = 0; i < 7; i += 1) {
+      assert.notEqual(second[i].outputPath, first[i].outputPath);
+      // The first run's files are untouched and still hold their own bytes.
+      assert.ok(fs.existsSync(first[i].outputPath));
+      assert.deepEqual(fs.readFileSync(first[i].outputPath), firstImage);
+      assert.deepEqual(fs.readFileSync(second[i].outputPath), secondImage);
+    }
+    assert.equal(fs.readdirSync(dir).length, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a second quarantine store run never overwrites the first run\'s evidence', async () => {
+  const image = Buffer.from('quarantine-evidence');
+  const ctx = { promptHash: sha256('a woman, barely legal'), reason: 'ambiguous-age' };
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-quarantine-'));
+  try {
+    const first = createQuarantineStore({ dir });
+    const second = createQuarantineStore({ dir });
+
+    const a = await first.quarantine(image, ctx);
+    const b = await second.quarantine(image, ctx);
+
+    assert.notEqual(a.file, b.file);
+    assert.ok(fs.existsSync(a.file));
+    assert.ok(fs.existsSync(b.file));
+    assert.deepEqual(fs.readFileSync(a.file), image, 'first run evidence must stay intact');
+    const lines = fs.readFileSync(first.manifestPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    assert.equal(lines.length, 2);
+    assert.equal(lines[0].file, a.file, 'manifest entry 1 must point at the first file');
+    assert.equal(lines[1].file, b.file, 'manifest entry 2 must point at the second file');
+
+    // Defense in depth: an explicitly colliding run id must refuse, never truncate.
+    const again = createQuarantineStore({ dir, runId: first.runId });
+    await assert.rejects(
+      again.quarantine(image, ctx),
+      (error) => error && error.code === 'EEXIST',
+    );
+    assert.deepEqual(fs.readFileSync(a.file), image, 'a refused write must leave the evidence intact');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
