@@ -268,6 +268,31 @@ from scratch on it.
   environment (WanGP, torch, and the model stack its install script fetches)
   was not built on this node, so no live Maestro call was made.
 - Every media prompt in the preset lorebooks is SFW by construction.
+## Pass — 2026-12-01
+
+- `npm run typecheck` — **exit 0** for Electron and Vue.
+- `npm test` — **145 passed, 0 failed** (1.1 s), including the new `mcp-agent`, `mcp-http`, `lorebooks`, `agency-pets`, and `agent-world` suites.
+- `npm run build:electron` — **exit 0**. `npm run build:renderer` — **exit 0**; Vite's chunk-size advisory remains.
+- MCP now has a stdio and a Streamable HTTP transport. Stage's **MCP tools** toggle runs the agent loop; the HTTP client accepts http(s) URLs only and refuses embedded credentials.
+- Hyper3D (`https://api.hyper3d.com/api/mcp`) is configured in Codex, not in Trolly. It requires OAuth, and its unauthenticated `initialize` returned **401**, so no live Hyper3D tool call was made from Trolly.
+- Not verified this pass: no MCP server was connected inside the running app, so the agent loop has no live end-to-end run; no VRM/GLB assets exist, so built-in lorebook premades are 2D-only; the Electron UI was not visually inspected.
+
+### Audit fixes
+
+- Lore activation now ranks the seed set and caps every return path at 8 entries. A test covers 12 matching entries and the no-prompt case. `node --test tests/lorebooks.test.mjs` — **6 passed, 0 failed**.
+- Enabled HTTP MCP servers now reconnect at startup (`cfg.command || cfg.url`), which is what the docs already promised.
+- Hub starts on the Studio tab, so no remote page loads on launch. `will-attach-webview` strips any preload, forces context isolation and sandboxing, allows only the lane hosts plus loopback/private OpenBot addresses, and guests cannot open popups.
+- `electron/main/env.ts` no longer defaults to a machine-specific key folder; `TROLLY_STUDIO_ENV_DIR` is opt-in. `.env.*` and `.env.txt` are ignored.
+- `git diff --check` — exit 0; the trailing blank line in `lorebook-library.ts` was removed.
+- Personal machine and network notes were removed from the PR branch and kept only in the local worktree.
+
+### Second audit fixes
+
+- Hub pane URLs and the guest allowlist now live in `src/lib/hub-policy.ts`. `will-attach-webview`, `will-navigate`, and `will-redirect` all use it, so a guest cannot leave the lane hosts, their sign-in hosts, or a loopback/private OpenBot address. `tests/hub-policy.test.mjs` — **4 passed, 0 failed** (lane hosts, sign-in hosts, lookalikes, embedded credentials, non-web schemes, link-local metadata, LAN).
+- Removed the dev-only `world.html` and `src/world-preview.ts`; neither was in the packaged build.
+- README surface table and architecture tree now list the Hub, Studio, Streamable HTTP MCP, and the shared policy.
+- `npm test` — **150 passed, 0 failed**; `npm run typecheck` — exit 0; `npm run build:electron` — exit 0; `npm run build:renderer` — exit 0.
+- The local `memory/` notes are ahead of the PR on purpose. They are not published.
 
 ## Verified
 
@@ -315,5 +340,6 @@ from scratch on it.
 
 - Non-Ollama providers must expose OpenAI-compatible `/models` and `/chat/completions` endpoints; credentials must be configured in that provider service. OpenCode uses OmniRoute by default rather than its native HTTP API.
 - Image attachments are disabled until local age/content classification is available; standard media checks are prompt-level only.
-- MCP transport is stdio only. New server connections require explicit action; existing config entries marked `enabled` may reconnect at startup.
+- MCP transport is stdio or Streamable HTTP; HTTP has no OAuth flow, so an OAuth-protected server answers 401. New server connections require explicit action; existing config entries marked `enabled` may reconnect at startup.
 - One selected agent profile is applied per task; this does not fan out or execute every profile.
+- The `trolly:workflow:*` runner has no renderer surface yet; it is reachable only over IPC.
